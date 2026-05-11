@@ -2,18 +2,18 @@ from django.db import models
 from django.contrib.auth.models import User
 import urllib.parse
 
-
-
 class Customer(models.Model):
     CUSTOMER_TYPES = [
         ('owner', 'مالك'),
         ('buyer', 'مشتري محتمل'),
         ('tenant', 'مستأجر محتمل'),
+        ('agent', 'مكتب / مسوق'),
     ]
+
     external_id = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف العميل الخارجي")
     name = models.CharField(max_length=200)
-    phone = models.CharField(max_length=20)
-    email = models.EmailField()
+    phone = models.CharField(max_length=20, unique=True) # يفضل جعله unique لعدم تكرار العملاء
+    email = models.EmailField(null=True, blank=True) # تم التعديل لتجنب الأخطاء عند السحب
     customer_type = models.CharField(max_length=10, choices=CUSTOMER_TYPES, default='buyer')
 
     def __str__(self):
@@ -24,7 +24,7 @@ class Property(models.Model):
     
     # البيانات الأساسية
     title = models.CharField(max_length=200, verbose_name="العنوان")
-    description = models.TextField(verbose_name="الوصف")
+    description = models.TextField(null=True, blank=True, verbose_name="الوصف")
     price = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="السعر")
     commission = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="العمولة")
     area_sqm = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="المساحة")
@@ -52,7 +52,8 @@ class Property(models.Model):
     owner = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='properties')
     agent_name = models.CharField(max_length=200, null=True, blank=True)
     agent_phone = models.CharField(max_length=20, null=True, blank=True)
-    
+    final_customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='purchased_properties', verbose_name="المشتري النهائي")
+
     # الحقول التقنية (JSON ووسائط)
     property_details = models.JSONField(null=True, blank=True)
     advertised_platforms = models.TextField(null=True, blank=True)
@@ -66,6 +67,7 @@ class Property(models.Model):
     advertiser_phone = models.CharField(max_length=50, null=True, blank=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
+    
     def __str__(self):
         return self.title
     
@@ -87,8 +89,6 @@ class PropertyRequest(models.Model):
 
     def __str__(self):
         return f"طلب {self.property_type} من {self.customer.name}"
-    
-
     
 class PropertyImage(models.Model):
     property = models.ForeignKey(Property, related_name='images', on_delete=models.CASCADE)
@@ -129,29 +129,30 @@ class PropertyMatch(models.Model):
     def __str__(self):
         return f"تطابق: {self.property.title} لـ {self.request.customer.name}"
 
-def generate_whatsapp_link(self):
-    message = (
-        f"أهلاً أستاذ {self.request.customer.name}،\n"
-        f"بناءً على طلبك لـ ({self.request.property_type}) في {self.request.city}، "
-        f"وصلنا للتو عرض مميز يطابق طلبك:\n\n"
-        f"📍 العنوان: {self.property.address}\n"
-        f"💰 السعر: {self.property.price:,} ج.م\n"
-        f"📏 المساحة: {self.property.area_sqm} م²\n\n"
-        f"يمكنك معاينة كافة التفاصيل والصور من هنا:\n"
-        f"http://127.0.0.1:8000/properties/{self.property.id}/\n\n"
-        f"هل ترغب في تحديد موعد للمعاينة؟"
-    )
-    
-    # تحويل النص لصيغة روابط الويب
-    encoded_message = urllib.parse.quote(message)
-    phone = self.request.customer.phone
-    
-    # تنظيف رقم الهاتف (إزالة المسافات أو علامة +)
-    clean_phone = "".join(filter(str.isdigit, phone))
-    if not clean_phone.startswith('2'): # إضافة كود مصر إذا لم يوجد
-        clean_phone = '2' + clean_phone
+    # الدالة تم إدخالها داخل الكلاس وتعديلها لدعم الأرقام السعودية
+    def generate_whatsapp_link(self):
+        message = (
+            f"أهلاً أستاذ {self.request.customer.name}،\n"
+            f"بناءً على طلبك لـ ({self.request.property_type}) في {self.request.city}، "
+            f"وصلنا للتو عرض مميز يطابق طلبك:\n\n"
+            f"📍 العنوان: {self.property.address}\n"
+            f"💰 السعر: {self.property.price:,} ر.س\n" # تم التعديل للريال
+            f"📏 المساحة: {self.property.area_sqm} م²\n\n"
+            f"يمكنك معاينة كافة التفاصيل والصور من هنا:\n"
+            f"http://127.0.0.1:8000/properties/{self.property.pk}/\n\n"
+            f"هل ترغب في تحديد موعد للمعاينة؟"
+        )
         
-    return f"https://wa.me/{clean_phone}?text={encoded_message}"
-
-
-    
+        encoded_message = urllib.parse.quote(message)
+        phone = self.request.customer.phone
+        
+        clean_phone = "".join(filter(str.isdigit, phone))
+        
+        # توافق مع الأرقام السعودية المسحوبة من DealApp (تبدأ بـ 05)
+        if clean_phone.startswith('05'):
+            clean_phone = '966' + clean_phone[1:]
+        elif not clean_phone.startswith('966') and not clean_phone.startswith('2'):
+            # تحسباً لأي رقم آخر
+            pass 
+            
+        return f"https://wa.me/{clean_phone}?text={encoded_message}"
