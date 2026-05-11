@@ -1,5 +1,5 @@
 from django.shortcuts import redirect
-from django.views.generic import ListView
+from django.views.generic import DetailView, ListView
 from django.db.models import Q
 from .models import Property, Inquiry
 from .forms import InquiryForm
@@ -56,6 +56,8 @@ def submit_inquiry(request, property_id):
             return redirect('property_list')
     return redirect('property_list')
 
-def property_detail(request, pk):
-    property = Property.objects.get(pk=pk)
-    return render(request, 'listings/property_detail.html', {'property': property})
+
+class PropertyDetailView(DetailView):
+    model = Property
+    template_name = 'listings/property_detail.html'
+    context_object_name = 'property'

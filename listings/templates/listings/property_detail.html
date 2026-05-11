@@ -1,0 +1,52 @@
+{% extends 'base.html' %} {% block content %}
+<div class="container mt-5">
+    <div class="row">
+        <div class="col-md-7">
+            <div id="propertyCarousel" class="carousel slide shadow rounded overflow-hidden" data-bs-ride="carousel">
+                <div class="carousel-inner">
+                    {% for img in property.images.all %}
+                        <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                            <img src="{{ img.image.url }}" class="d-block w-100" style="height: 500px; object-fit: cover;">
+                        </div>
+                    {% empty %}
+                        <div class="bg-secondary text-white d-flex align-items-center justify-content-center" style="height: 500px;">
+                            لا توجد صور متاحة
+                        </div>
+                    {% endfor %}
+                </div>
+                <button class="carousel-control-prev" type="button" data-bs-target="#propertyCarousel" data-bs-slide="prev">
+                    <span class="carousel-control-prev-icon"></span>
+                </button>
+                <button class="carousel-control-next" type="button" data-bs-target="#propertyCarousel" data-bs-slide="next">
+                    <span class="carousel-control-next-icon"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="col-md-5">
+            <div class="card border-0 shadow-sm p-4">
+                <h1 class="h2 text-primary">{{ property.title }}</h1>
+                <p class="text-muted"><i class="bi bi-geo-alt"></i> {{ property.address }}</p>
+                <hr>
+                <h3 class="text-success mb-3">{{ property.price }} ج.م</h3>
+                
+                <div class="d-flex gap-3 mb-4">
+                    <span class="badge bg-light text-dark p-2 border">📏 {{ property.area_sqm }} م²</span>
+                    <span class="badge bg-light text-dark p-2 border">📝 {{ property.contract_type }}</span>
+                </div>
+
+                <h5>الوصف:</h5>
+                <p class="text-secondary">{{ property.description }}</p>
+
+                <div class="mt-4">
+                    <a href="https://wa.me/201234567890?text=استفسار عن: {{ property.title }}" 
+                       class="btn btn-success btn-lg w-100 mb-2">
+                        <i class="bi bi-whatsapp"></i> تواصل عبر واتساب
+                    </a>
+                    <button class="btn btn-primary btn-lg w-100">طلب معاينة</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
