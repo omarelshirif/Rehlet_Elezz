@@ -77,15 +77,20 @@ class Property(models.Model):
 
 
 class PropertyRequest(models.Model):
+
     external_id = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف الطلب الخارجي")
+    title = models.CharField(max_length=255, null=True, blank=True, verbose_name="اسم الطلب")
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='requests')
     property_type = models.CharField(max_length=100, verbose_name="نوع العقار المطلوب")
     purpose = models.CharField(max_length=50, verbose_name="الغرض (بيع/إيجار)")
+    area = models.CharField(max_length=100, null=True, blank=True, verbose_name="المساحة المطلوبة")
     city = models.CharField(max_length=100)
     district = models.CharField(max_length=100, null=True, blank=True)
+    price_display = models.CharField(max_length=100, null=True, blank=True, verbose_name="عرض السعر (نص)")
     min_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     max_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    link = models.URLField(null=True, blank=True, verbose_name="رابط الطلب الأصلي") 
 
     def __str__(self):
         return f"طلب {self.property_type} من {self.customer.name}"

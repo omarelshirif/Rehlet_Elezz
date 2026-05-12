@@ -6,7 +6,6 @@ from playwright.async_api import async_playwright
 from django.core.management.base import BaseCommand
 from django.core.files.base import ContentFile
 from django.db.models import Count, Q
-# ✅ التعديل 1: ضفنا PropertyRequest و PropertyMatch في الاستيراد
 from listings.models import Property, Customer, PropertyImage, PropertyRequest, PropertyMatch
 from asgiref.sync import sync_to_async
 
@@ -48,7 +47,7 @@ def deep_search_json(data, target_keys):
 
 class Command(BaseCommand):
     help = 'سحب شامل للاسم، الرقم، والصور مع المطابقة والإشعارات'
-
+    
     async def download_images(self, prop, image_urls):
         async with httpx.AsyncClient() as client:
             for url in image_urls:
@@ -156,6 +155,7 @@ class Command(BaseCommand):
             ).filter(
                 Q(advertiser_name__in=empty_vals) |
                 Q(advertiser_phone__in=empty_vals) |
+                Q(description__isnull=True) | Q(description="") |
                 Q(img_count=0)
             ).exclude(ad_link=""))
 
@@ -175,7 +175,7 @@ class Command(BaseCommand):
             )
             page = await context.new_page()
 
-            captured_data = {"name": "", "phone": "", "images": []}
+            captured_data = {"name": "", "phone": "", "images": [], "description": ""}
 
             async def handle_response(response):
                 if "application/json" in response.headers.get("content-type", ""):
@@ -188,6 +188,10 @@ class Command(BaseCommand):
                         phones = deep_search_json(json_data, [
                             "responsibleEmployeePhoneNumber", "phoneNumber", "phone"
                         ])
+
+                        descriptions = deep_search_json(json_data, ["description", "details", "content", "text"])
+                        if descriptions and not captured_data["description"]:
+                            captured_data["description"] = descriptions[0]
 
                         valid_names = [n for n in names if is_valid_name(n)]
                         if valid_names and not captured_data["name"]:
@@ -220,6 +224,7 @@ class Command(BaseCommand):
                 captured_data["name"] = ""
                 captured_data["phone"] = ""
                 captured_data["images"] = []
+                captured_data["description"] = ""
 
                 try:
                     await page.goto(link, timeout=60000, wait_until="domcontentloaded")
@@ -231,6 +236,12 @@ class Command(BaseCommand):
                         await asyncio.sleep(2)
                     except:
                         pass
+                    if not captured_data["description"]:
+                        try:
+                            desc_content = await page.locator("xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*").first.inner_text()
+                            captured_data["description"] = desc_content.strip()
+                        except:
+                            pass
 
                     name = captured_data.get("name", "").strip()
                     if not is_valid_name(name):
@@ -239,6 +250,8 @@ class Command(BaseCommand):
                     phone = captured_data.get("phone", "").strip()
                     if not is_valid_phone(phone):
                         phone = ""
+
+                    description = captured_data.get("description", "").strip()
 
                     self.stdout.write(f"📡 Network → الاسم: '{name}' | الرقم: '{phone}'")
 
@@ -280,6 +293,7 @@ class Command(BaseCommand):
                     if name or phone:
                         prop.advertiser_name = name if name else prop.advertiser_name
                         prop.advertiser_phone = phone if phone else prop.advertiser_phone
+                        prop.description = description if description else prop.description
 
                         if phone:
                             def get_or_create_customer(c_phone, c_name):
