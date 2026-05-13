@@ -12,13 +12,14 @@ class PropertyListView(ListView):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        # استقبال قيم البحث من الرابط (URL)
         query = self.request.GET.get('q')
         min_price = self.request.GET.get('min_price')
         max_price = self.request.GET.get('max_price')
-        contract_type = self.request.GET.get('contract_type')
+        purpose = self.request.GET.get('purpose')
 
-        # الفلترة بناءً على النص (العنوان أو العنوان بالتفصيل)
+        if purpose:
+            queryset = queryset.filter(purpose=purpose)
+
         if query:
             queryset = queryset.filter(
                 Q(title__icontains=query) | Q(address__icontains=query)
@@ -30,9 +31,8 @@ class PropertyListView(ListView):
         if max_price:
             queryset = queryset.filter(price__lte=max_price)
             
-        # الفلترة بناءً على نوع التعاقد
-        if contract_type:
-            queryset = queryset.filter(contract_type=contract_type)
+        if purpose:
+            queryset = queryset.filter(purpose=purpose)
             
         return queryset
     

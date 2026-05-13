@@ -24,7 +24,7 @@ def is_valid_name(n):
         and len(n) > 2
         and "deal" not in n.lower()
         and "http" not in n.lower()
-        and "اسم" not in n  
+        and "اسم" not in n
     )
 
 def is_valid_phone(p):
@@ -47,7 +47,7 @@ def deep_search_json(data, target_keys):
 
 class Command(BaseCommand):
     help = 'سحب شامل للاسم، الرقم، والصور مع المطابقة والإشعارات'
-    
+
     async def download_images(self, prop, image_urls):
         async with httpx.AsyncClient() as client:
             for url in image_urls:
@@ -73,53 +73,63 @@ class Command(BaseCommand):
             f"📱 رقم العميل: {request_obj.customer.phone}\n"
             f"🏠 طلب العميل: {request_obj.property_type} في {request_obj.city}\n\n"
             f"✅ العقار المطابق: {property_obj.title}\n"
-            f"💰 السعر: {property_obj.price}\n"
-            f"📍 الرابط: {property_obj.ad_link}"
+            f"💰 السعر: {property_obj.price_display or 'غير محدد'} ر.س\n"  # ✅ price_display
+            f"📍 الرابط: {property_obj.link or 'غير متوفر'}"               # ✅ link
         )
 
         async with httpx.AsyncClient() as client:
-            telegram_token = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc" 
-            telegram_chat_id = "5437511403" 
-            
-            if telegram_token != "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc":
-                telegram_url = f"https://api.telegram.org/bot{telegram_token}/sendMessage"
+            telegram_token = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc"
+            telegram_chat_id = "5437511403"
+
+            if telegram_token != "ضع_توكن_هنا":
                 try:
+                    telegram_url = f"https://api.telegram.org/bot{telegram_token}/sendMessage"
                     await client.post(telegram_url, json={"chat_id": telegram_chat_id, "text": message}, timeout=10.0)
-                    self.stdout.write(self.style.SUCCESS(f"📲 تم إرسال إشعار تليجرام بنجاح للعميل {request_obj.customer.name}"))
+                    self.stdout.write(self.style.SUCCESS(f"📲 إشعار تليجرام → {request_obj.customer.name}"))
                 except Exception as e:
-                    self.stdout.write(self.style.ERROR(f"⚠️ فشل إرسال تليجرام: {e}"))
+                    self.stdout.write(self.style.ERROR(f"⚠️ فشل تليجرام: {e}"))
 
             whatsapp_token = "ضع_توكن_الواتساب_هنا"
-            phone_number_id = "ضع_رقم_الهوية_الخاص_بمرسل_الواتساب_هنا"
-            recipient_phone = "ضع_رقمك_الذي_سيستقبل_الرسالة_هنا" 
-            
+            phone_number_id = "ضع_رقم_الهوية_هنا"
+            recipient_phone = "ضع_رقمك_هنا"
+
             if whatsapp_token != "ضع_توكن_الواتساب_هنا":
-                whatsapp_url = f"https://graph.facebook.com/v17.0/{phone_number_id}/messages"
-                headers = {
-                    "Authorization": f"Bearer {whatsapp_token}",
-                    "Content-Type": "application/json"
-                }
-                whatsapp_payload = {
-                    "messaging_product": "whatsapp",
-                    "to": recipient_phone,
-                    "type": "text",
-                    "text": {"body": message}
-                }
                 try:
-                    await client.post(whatsapp_url, headers=headers, json=whatsapp_payload, timeout=10.0)
-                    self.stdout.write(self.style.SUCCESS(f"📲 تم إرسال إشعار واتساب بنجاح للعميل {request_obj.customer.name}"))
+                    whatsapp_url = f"https://graph.facebook.com/v17.0/{phone_number_id}/messages"
+                    headers = {"Authorization": f"Bearer {whatsapp_token}", "Content-Type": "application/json"}
+                    payload = {
+                        "messaging_product": "whatsapp",
+                        "to": recipient_phone,
+                        "type": "text",
+                        "text": {"body": message}
+                    }
+                    await client.post(whatsapp_url, headers=headers, json=payload, timeout=10.0)
+                    self.stdout.write(self.style.SUCCESS(f"📲 إشعار واتساب → {request_obj.customer.name}"))
                 except Exception as e:
-                    self.stdout.write(self.style.ERROR(f"⚠️ فشل إرسال واتساب: {e}"))
+                    self.stdout.write(self.style.ERROR(f"⚠️ فشل واتساب: {e}"))
 
     async def check_and_create_matches(self, prop):
         def matching_logic():
-            matching_requests = PropertyRequest.objects.filter(
-                city=prop.city,
-                property_type=prop.purpose,
-                min_price__lte=prop.price,
-                max_price__gte=prop.price
-            )
-            
+            filters = Q(city=prop.city)
+
+            # ✅ property_type من الموديل الصح
+            if prop.property_type:
+                filters &= Q(property_type=prop.property_type)
+
+            # ✅ purpose بدل contract_type
+            if prop.purpose:
+                filters &= Q(purpose=prop.purpose)
+
+            # ✅ price_display هو CharField، نحوله لرقم للمقارنة
+            if prop.price_display:
+                try:
+                    price_num = float(str(prop.price_display).replace(",", "").strip())
+                    filters &= Q(min_price__lte=price_num) & Q(max_price__gte=price_num)
+                except (ValueError, AttributeError):
+                    pass
+
+            matching_requests = PropertyRequest.objects.filter(filters)
+
             new_matches = []
             for request in matching_requests:
                 match, created = PropertyMatch.objects.get_or_create(
@@ -132,11 +142,13 @@ class Command(BaseCommand):
             return new_matches
 
         matched_requests = await sync_to_async(matching_logic)()
-        
+
         if matched_requests:
-            self.stdout.write(self.style.SUCCESS(f"🎯 تم إيجاد {len(matched_requests)} طلب مطابق!"))
+            self.stdout.write(self.style.SUCCESS(f"🎯 {len(matched_requests)} طلب مطابق!"))
             for req in matched_requests:
                 await self.send_match_alert(req, prop)
+        else:
+            self.stdout.write(f"🔍 لا توجد طلبات مطابقة.")
 
     async def run_scraper(self):
         def get_properties():
@@ -148,15 +160,15 @@ class Command(BaseCommand):
                 Q(advertiser_phone__in=empty_vals) |
                 Q(description__isnull=True) | Q(description="") |
                 Q(img_count=0)
-            ).exclude(ad_link=""))
+            ).exclude(link="").exclude(link__isnull=True))  # ✅ link مش ad_link
 
         properties_to_update = await sync_to_async(get_properties)()
 
         if not properties_to_update:
-            self.stdout.write(self.style.SUCCESS("✅ كل العقارات محدثة ولها صور بالفعل."))
+            self.stdout.write(self.style.SUCCESS("✅ كل العقارات محدثة."))
             return
 
-        self.stdout.write(self.style.WARNING(f"📊 إجمالي العقارات المراد فحصها: {len(properties_to_update)}"))
+        self.stdout.write(self.style.WARNING(f"📊 إجمالي العقارات: {len(properties_to_update)}"))
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=False)
@@ -179,18 +191,20 @@ class Command(BaseCommand):
                         phones = deep_search_json(json_data, [
                             "responsibleEmployeePhoneNumber", "phoneNumber", "phone"
                         ])
-
-                        descriptions = deep_search_json(json_data, ["description", "details", "content", "text"])
-                        if descriptions and not captured_data["description"]:
-                            captured_data["description"] = descriptions[0]
+                        descriptions = deep_search_json(json_data, [
+                            "description", "details", "content", "text"
+                        ])
 
                         valid_names = [n for n in names if is_valid_name(n)]
                         if valid_names and not captured_data["name"]:
                             captured_data["name"] = valid_names[0]
 
-                        valid_phones = [p for p in phones if is_valid_phone(p)]
+                        valid_phones = [ph for ph in phones if is_valid_phone(ph)]
                         if valid_phones and not captured_data["phone"]:
                             captured_data["phone"] = valid_phones[0]
+
+                        if descriptions and not captured_data["description"]:
+                            captured_data["description"] = descriptions[0]
 
                         imgs = deep_search_json(json_data, ["images", "pictures", "url"])
                         if imgs:
@@ -207,11 +221,11 @@ class Command(BaseCommand):
             page.on("response", handle_response)
 
             for prop in properties_to_update:
-                link = prop.link
+                link = prop.link  # ✅ link مش ad_link
                 if not link:
                     continue
 
-                self.stdout.write(f"🌐 جاري فتح الرابط: {link}")
+                self.stdout.write(f"\n🌐 جاري فتح الرابط: {link}")
                 captured_data["name"] = ""
                 captured_data["phone"] = ""
                 captured_data["images"] = []
@@ -227,17 +241,19 @@ class Command(BaseCommand):
                         await asyncio.sleep(2)
                     except:
                         pass
-                    
+
                     if not captured_data["description"]:
                         try:
                             desc_content = await page.locator("h4.typographyTextSmLd5Normal").first.inner_text()
                             captured_data["description"] = desc_content.strip()
                         except:
                             pass
-                            
+
                         if not captured_data["description"]:
                             try:
-                                desc_content = await page.locator("xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*").first.inner_text()
+                                desc_content = await page.locator(
+                                    "xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*"
+                                ).first.inner_text()
                                 captured_data["description"] = desc_content.strip()
                             except:
                                 pass
@@ -263,20 +279,16 @@ class Command(BaseCommand):
                         for block in json_blocks:
                             try:
                                 data = json.loads(block)
-                                names = deep_search_json(data, [
-                                    "responsibleEmployeeName", "advertiserName", "fullName"
-                                ])
-                                phones = deep_search_json(data, [
-                                    "responsibleEmployeePhoneNumber", "phoneNumber", "phone"
-                                ])
-
-                                valid_names = [n for n in names if is_valid_name(n)]
-                                if valid_names and not name:
-                                    name = valid_names[0]
-
-                                valid_phones = [p for p in phones if is_valid_phone(p)]
-                                if valid_phones and not phone:
-                                    phone = valid_phones[0]
+                                if not name:
+                                    names = deep_search_json(data, ["responsibleEmployeeName", "advertiserName", "fullName"])
+                                    valid_names = [n for n in names if is_valid_name(n)]
+                                    if valid_names:
+                                        name = valid_names[0]
+                                if not phone:
+                                    phones = deep_search_json(data, ["responsibleEmployeePhoneNumber", "phoneNumber", "phone"])
+                                    valid_phones = [ph for ph in phones if is_valid_phone(ph)]
+                                    if valid_phones:
+                                        phone = valid_phones[0]
                             except:
                                 pass
 
@@ -292,7 +304,8 @@ class Command(BaseCommand):
                     if name or phone:
                         prop.advertiser_name = name if name else prop.advertiser_name
                         prop.advertiser_phone = phone if phone else prop.advertiser_phone
-                        prop.description = description if description else prop.description
+                        if description:
+                            prop.description = description
 
                         if phone:
                             def get_or_create_customer(c_phone, c_name):
@@ -309,15 +322,17 @@ class Command(BaseCommand):
                                 return customer
 
                             customer_obj = await sync_to_async(get_or_create_customer)(phone, name)
-                            prop.owner = customer_obj
+                            prop.owner = customer_obj # type: ignore[assignment]
 
                         await prop.asave()
-                        self.stdout.write(self.style.SUCCESS(f"✨ تم استخراج: '{name}' | '{phone}'"))
-                        
+                        self.stdout.write(self.style.SUCCESS(
+                            f"✨ تم الحفظ: '{name}' | '{phone}' | وصف: {'✅' if description else '❌'}"
+                        ))
+
                         await self.check_and_create_matches(prop)
-                        
+
                     else:
-                        self.stdout.write(self.style.WARNING(f"⚠️ لم يُستخرج اسم أو رقم: {link}"))
+                        self.stdout.write(self.style.WARNING(f"⚠️ لم يُستخرج بيانات: {link}"))
 
                     images_to_download = list(set(captured_data["images"]))
                     has_images = await sync_to_async(
@@ -330,7 +345,7 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.SUCCESS("🖼️ تم حفظ الصور بنجاح."))
 
                 except Exception as e:
-                    self.stdout.write(self.style.ERROR(f"💥 خطأ أثناء المعالجة: {e}"))
+                    self.stdout.write(self.style.ERROR(f"💥 خطأ: {e}"))
 
                 await asyncio.sleep(2)
 

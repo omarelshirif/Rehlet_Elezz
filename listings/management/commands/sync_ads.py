@@ -4,6 +4,14 @@ from django.core.management.base import BaseCommand
 from listings.models import Property
 from django.utils.dateparse import parse_datetime
 
+
+def extract_property_type(title: str) -> str:
+    """أول كلمة من العنوان = نوع العقار"""
+    if not title:
+        return ""
+    return title.strip().split()[0]
+
+
 class Command(BaseCommand):
     help = 'مزامنة العروض من DealApp'
 
@@ -99,16 +107,15 @@ class Command(BaseCommand):
                             external_id=ad_id,
                             defaults={
                                 'title':         final_title,
+                                'property_type': extract_property_type(final_title),  # ✅ أول كلمة
                                 'price_display': price_val,
                                 'area':          clean_area,
                                 'city':          item.get("city", {}).get("name_ar", ""),
                                 'district':      item.get("district", {}).get("name_ar", ""),
                                 'purpose':       self.PURPOSE_MAP.get(item.get("purpose", ""), "غير محدد"),
                                 'link':          f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
-                                'created_at':    parse_datetime(item.get("createdAt")) if item.get("createdAt") else None,
                             }
                         )
-
                         if created:
                             total_saved += 1
                             self.stdout.write(self.style.SUCCESS(f"🆕 [حفظ] {final_title} | {price_val} ر.س"))

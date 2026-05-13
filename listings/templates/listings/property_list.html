@@ -36,10 +36,9 @@
                 </div>
                 
                 <div class="col-md-2">
-                    <select name="contract_type" class="form-select">
-                        <option value="">نوع التعاقد</option>
-                        <option value="بيع" {% if values.contract_type == "بيع" %}selected{% endif %}>بيع</option>
-                        <option value="إيجار" {% if values.contract_type == "إيجار" %}selected{% endif %}>إيجار</option>
+                    <select name="purpose" class="form-select">
+                        <option value="للبيع" {% if values.purpose == "للبيع" %}selected{% endif %}>بيع</option>
+                        <option value="للإيجار" {% if values.purpose == "للإيجار" %}selected{% endif %}>إيجار</option>
                     </select>
                 </div>
 
