@@ -66,7 +66,6 @@ class Command(BaseCommand):
                 except:
                     pass
 
-    # ✅ التعديل 2: إضافة دالة الإشعارات هنا
     async def send_match_alert(self, request_obj, property_obj):
         message = (
             f"🚨 تطابق عقاري جديد!\n\n"
@@ -79,9 +78,6 @@ class Command(BaseCommand):
         )
 
         async with httpx.AsyncClient() as client:
-            # -------------------------------------------------
-            # 1. إرسال الإشعار عبر Telegram 
-            # -------------------------------------------------
             telegram_token = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc" 
             telegram_chat_id = "5437511403" 
             
@@ -93,9 +89,6 @@ class Command(BaseCommand):
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(f"⚠️ فشل إرسال تليجرام: {e}"))
 
-            # -------------------------------------------------
-            # 2. إرسال الإشعار عبر WhatsApp (Meta Cloud API)
-            # -------------------------------------------------
             whatsapp_token = "ضع_توكن_الواتساب_هنا"
             phone_number_id = "ضع_رقم_الهوية_الخاص_بمرسل_الواتساب_هنا"
             recipient_phone = "ضع_رقمك_الذي_سيستقبل_الرسالة_هنا" 
@@ -118,7 +111,6 @@ class Command(BaseCommand):
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(f"⚠️ فشل إرسال واتساب: {e}"))
 
-    # ✅ التعديل 3: إضافة دالة إنشاء التطابق هنا
     async def check_and_create_matches(self, prop):
         def matching_logic():
             matching_requests = PropertyRequest.objects.filter(
@@ -145,7 +137,6 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"🎯 تم إيجاد {len(matched_requests)} طلب مطابق!"))
             for req in matched_requests:
                 await self.send_match_alert(req, prop)
-
 
     async def run_scraper(self):
         def get_properties():
@@ -236,12 +227,20 @@ class Command(BaseCommand):
                         await asyncio.sleep(2)
                     except:
                         pass
+                    
                     if not captured_data["description"]:
                         try:
-                            desc_content = await page.locator("xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*").first.inner_text()
+                            desc_content = await page.locator("h4.typographyTextSmLd5Normal").first.inner_text()
                             captured_data["description"] = desc_content.strip()
                         except:
                             pass
+                            
+                        if not captured_data["description"]:
+                            try:
+                                desc_content = await page.locator("xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*").first.inner_text()
+                                captured_data["description"] = desc_content.strip()
+                            except:
+                                pass
 
                     name = captured_data.get("name", "").strip()
                     if not is_valid_name(name):
@@ -315,7 +314,6 @@ class Command(BaseCommand):
                         await prop.asave()
                         self.stdout.write(self.style.SUCCESS(f"✨ تم استخراج: '{name}' | '{phone}'"))
                         
-                        # ✅ التعديل 4: استدعاء دالة المطابقة بعد الحفظ مباشرة
                         await self.check_and_create_matches(prop)
                         
                     else:

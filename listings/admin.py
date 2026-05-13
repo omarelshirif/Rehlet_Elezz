@@ -29,8 +29,8 @@ class PropertyRequestInline(admin.TabularInline):
 # --- تخصيص لوحة تحكم العقارات ---
 @admin.register(Property)
 class PropertyAdmin(admin.ModelAdmin):
-    list_display = ['title', 'price', 'city', 'district', 'owner_link', 'img_count', 'created_at']
-    list_filter = ['city', 'contract_type', 'created_at']
+    list_display = ['title', 'price_display', 'city', 'district', 'owner_link', 'img_count', 'created_at']
+    list_filter = ['city', 'purpose', 'created_at']
     search_fields = ['title', 'address', 'advertiser_phone', 'advertiser_name']
     inlines = [PropertyImageInline, PropertyMatchInline]
     
@@ -59,7 +59,7 @@ class CustomerAdmin(admin.ModelAdmin):
 # --- تخصيص لوحة تحكم طلبات العملاء ---
 @admin.register(PropertyRequest)
 class PropertyRequestAdmin(admin.ModelAdmin):
-    list_display = ['customer', 'property_type', 'city', 'min_price', 'max_price', 'created_at']
+    list_display = ['customer', 'property_type', 'city', 'price_display', 'created_at']
     list_filter = ['city', 'property_type', 'purpose']
     search_fields = ['customer__name', 'customer__phone']
 

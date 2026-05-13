@@ -12,8 +12,8 @@ class Customer(models.Model):
 
     external_id = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف العميل الخارجي")
     name = models.CharField(max_length=200)
-    phone = models.CharField(max_length=20, unique=True) # يفضل جعله unique لعدم تكرار العملاء
-    email = models.EmailField(null=True, blank=True) # تم التعديل لتجنب الأخطاء عند السحب
+    phone = models.CharField(max_length=20, unique=True)
+    email = models.EmailField(null=True, blank=True)
     customer_type = models.CharField(max_length=10, choices=CUSTOMER_TYPES, default='buyer')
 
     def __str__(self):
@@ -25,9 +25,13 @@ class Property(models.Model):
     # البيانات الأساسية
     title = models.CharField(max_length=200, verbose_name="العنوان")
     description = models.TextField(null=True, blank=True, verbose_name="الوصف")
-    price = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="السعر")
+    property_type = models.CharField(max_length=100, null=True, blank=True, verbose_name="نوع العقار")
+    area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="المساحة")
+
+    
+    # Price fields
+    price_display = models.CharField(max_length=100, null=True, blank=True, verbose_name="عرض السعر (نص)")
     commission = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="العمولة")
-    area_sqm = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="المساحة")
     
     # الموقع
     address = models.CharField(max_length=255, null=True, blank=True, verbose_name="العنوان")
@@ -41,31 +45,22 @@ class Property(models.Model):
     bathrooms = models.IntegerField(null=True, blank=True, verbose_name="الحمامات")
     floor = models.CharField(max_length=50, null=True, blank=True, verbose_name="الطابق")
     
-    # التعاقد
-    contract_type = models.CharField(max_length=100, null=True, blank=True, verbose_name="نوع التعاقد")
-    contract_date = models.DateField(null=True, blank=True)
+    # التعاقد (Updated to match PropertyRequest)
+    purpose = models.CharField(max_length=100, null=True, blank=True, verbose_name="الغرض (بيع/إيجار)") # Renamed from contract_type
     license_number = models.CharField(max_length=100, null=True, blank=True, verbose_name="رقم الترخيص")
     plan_number = models.CharField(max_length=100, null=True, blank=True, verbose_name="رقم المخطط")
     
     # العلاقات والأتمتة
     manager = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='properties')
-    owner = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='properties')
+    owner = models.ForeignKey('Customer', on_delete=models.SET_NULL, null=True, blank=True, related_name='properties')
     agent_name = models.CharField(max_length=200, null=True, blank=True)
     agent_phone = models.CharField(max_length=20, null=True, blank=True)
-    final_customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='purchased_properties', verbose_name="المشتري النهائي")
+    final_customer = models.ForeignKey('Customer', on_delete=models.SET_NULL, null=True, blank=True, related_name='purchased_properties', verbose_name="المشتري النهائي")
 
-    # الحقول التقنية (JSON ووسائط)
-    property_details = models.JSONField(null=True, blank=True)
-    advertised_platforms = models.TextField(null=True, blank=True)
-    whatsapp_description = models.TextField(null=True, blank=True)
-    property_video = models.FileField(upload_to='properties/videos/', null=True, blank=True)
-    documents = models.FileField(upload_to='properties/documents/', null=True, blank=True)
-    notes = models.TextField(null=True, blank=True)
-
-    ad_link = models.URLField(max_length=500, null=True, blank=True)
     advertiser_name = models.CharField(max_length=255, null=True, blank=True)
     advertiser_phone = models.CharField(max_length=50, null=True, blank=True)
-    
+
+    link = models.URLField(max_length=500, null=True, blank=True, verbose_name="رابط الإعلان")
     created_at = models.DateTimeField(auto_now_add=True)
     
     def __str__(self):
@@ -141,8 +136,8 @@ class PropertyMatch(models.Model):
             f"بناءً على طلبك لـ ({self.request.property_type}) في {self.request.city}، "
             f"وصلنا للتو عرض مميز يطابق طلبك:\n\n"
             f"📍 العنوان: {self.property.address}\n"
-            f"💰 السعر: {self.property.price:,} ر.س\n" # تم التعديل للريال
-            f"📏 المساحة: {self.property.area_sqm} م²\n\n"
+            f"💰 السعر: {self.property.price_display:,} ر.س\n" # تم التعديل للريال
+            f"📏 المساحة: {self.property.area} م²\n\n"
             f"يمكنك معاينة كافة التفاصيل والصور من هنا:\n"
             f"http://127.0.0.1:8000/properties/{self.property.pk}/\n\n"
             f"هل ترغب في تحديد موعد للمعاينة؟"
