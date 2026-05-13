@@ -8,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.db.models import Count, Q
 from listings.models import Property, Customer, PropertyImage, PropertyRequest, PropertyMatch
 from asgiref.sync import sync_to_async
+from bs4 import BeautifulSoup
 
 FAKE_NAMES = {
     "الاسم", "اسم صاحب الحساب", "اسم المعلن",
@@ -23,7 +24,20 @@ IMAGE_BLACKLIST_KEYWORDS = (
     "tracking", "analytics", "ads", "advert",
 )
 
-MAX_IMAGES_PER_PROPERTY = 10
+MAX_IMAGES_PER_PROPERTY = 20
+
+# ✅ كلمات وهمية للوصف — لو الوصف مجرد عنوان قسم مش محتوى
+FAKE_DESCRIPTIONS = {
+    "التفاصيل", "الوصف", "تفاصيل", "description", "details", "",
+    "تواصل لا محدود مع الطلبات و الإعلانات",  # ✅ نص تسويقي وهمي
+    "تواصل لا محدود",
+}
+PROPERTY_KEYWORDS = (
+    "مساحة", "غرفة", "دور", "مجلس", "مطبخ", "موقف",
+    "للبيع", "للإيجار", "للايجار", "شقة", "فيلا", "أرض",
+    "عمارة", "مبنى", "صالة", "حمام", "بدروم", "ملحق",
+    "تأسيس", "واجهة", "شارع", "حي", "موقع",
+)
 
 
 def is_valid_name(n):
@@ -42,6 +56,17 @@ def is_valid_phone(p):
     if not p or not isinstance(p, str):
         return False
     return "05" in p or "966" in p
+
+def is_valid_description(d):
+    if not d or not isinstance(d, str):
+        return False
+    d_stripped = d.strip()
+    return (
+        len(d_stripped) > 30
+        and d_stripped not in FAKE_DESCRIPTIONS
+        and any(kw in d_stripped for kw in PROPERTY_KEYWORDS)
+    )
+
 
 def is_valid_image_url(url):
     if not isinstance(url, str):
@@ -179,11 +204,13 @@ class Command(BaseCommand):
 
             return list(
                 Property.objects.annotate(img_count=Count('images'))
-                .filter(matches__isnull=False)          # ✅ الاسم الصح للـ related_name
+                .filter(matches__isnull=False)
                 .filter(
                     Q(advertiser_name__in=empty_vals) |
                     Q(advertiser_phone__in=empty_vals) |
-                    Q(description__isnull=True) | Q(description="") |
+                    Q(description__isnull=True) |
+                    Q(description="") |
+                    Q(description="التفاصيل") |  # ✅ أعد سحب اللي فيها وصف وهمي
                     Q(img_count=0)
                 )
                 .exclude(link="")
@@ -200,7 +227,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.WARNING(f"📊 إجمالي العقارات ذات المطابقة: {len(properties_to_update)}"))
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=False)
+            browser = await p.chromium.launch(headless=True)
             context = await browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                 viewport={'width': 1280, 'height': 720}
@@ -220,9 +247,13 @@ class Command(BaseCommand):
                         phones = deep_search_json(json_data, [
                             "responsibleEmployeePhoneNumber", "phoneNumber", "phone"
                         ])
+
+                        # ✅ شيلنا "details" و "text" — كانوا بيجيبوا عناوين مش محتوى
                         descriptions = deep_search_json(json_data, [
-                            "description", "details", "content", "text"
+                            "description", "content", "body", "adDescription"
                         ])
+                        # ✅ فلتر: بس النصوص الطويلة الحقيقية
+                        descriptions = [d for d in descriptions if is_valid_description(d)]
 
                         valid_names = [n for n in names if is_valid_name(n)]
                         if valid_names and not captured_data["name"]:
@@ -268,27 +299,44 @@ class Command(BaseCommand):
 
                     if not captured_data["description"]:
                         try:
-                            # ✅ استنى العنصر يظهر فعلاً في الصفحة
-                            await page.wait_for_selector(
-                                "h4.typographyTextSmLd5Normal",
-                                timeout=8000,
-                                state="visible"
-                            )
-                            description_html = await page.locator(
-                                "h4.typographyTextSmLd5Normal"
-                            ).first.evaluate("el => el.innerHTML")
+                            # 1. ننتظر حتى يتواجد أي عنصر h4 يحتوي على الكلاس المطلوب
+                            # استخدمنا CSS selector يتجاهل الـ _ngcontent
+                            selector = "h4.typographyTextSmLd5Normal"
+                            await page.wait_for_selector(selector, timeout=10000, state="attached")
 
-                            description_clean = re.sub(r"<br\s*/?>", "\n", description_html, flags=re.IGNORECASE)
-                            description_clean = re.sub(r"<[^>]+>", "", description_clean).strip()
+                            # 2. تنفيذ كود Javascript داخل المتصفح لسحب النص وتنظيفه
+                            description_clean = await page.evaluate('''
+                                () => {
+                                    const el = document.querySelector('h4.typographyTextSmLd5Normal');
+                                    if (!el) return null;
+                                    
+                                    // innerText في المتصفح بيحول الـ <br> لسطور جديدة تلقائياً
+                                    // وإحنا هنحول السطور الجديدة لمسافات عشان ندمج الكلام
+                                    let text = el.innerText;
+                                    return text.replace(/\\n/g, ' ').replace(/\\s+/g, ' ').trim();
+                                }
+                            ''')
 
-                            if description_clean:
+                            if description_clean and is_valid_description(description_clean):
                                 captured_data["description"] = description_clean
-                                self.stdout.write(self.style.SUCCESS(f"📝 وصف: {description_clean[:80]}..."))
+                                self.stdout.write(self.style.SUCCESS(f"📝 تم سحب الوصف بنجاح: {description_clean[:50]}..."))
+                            else:
+                                # محاولة أخيرة لو الكلاس نفسه اتغير (البحث بالتاغ h4 فقط)
+                                self.stdout.write(self.style.WARNING("⚠️ محاولة البحث عن أي h4 يحتوي على نص عقاري..."))
+                                description_clean = await page.evaluate('''
+                                    () => {
+                                        const h4s = Array.from(document.querySelectorAll('h4'));
+                                        const target = h4s.find(h => h.innerText.includes('شقه') || h.innerText.includes('أرض') || h.innerText.includes('حي'));
+                                        return target ? target.innerText.replace(/\\n/g, ' ').replace(/\\s+/g, ' ').trim() : null;
+                                    }
+                                ''')
+                                if description_clean:
+                                    captured_data["description"] = description_clean
+                                    self.stdout.write(self.style.SUCCESS("🎯 تم العثور على الوصف عبر البحث الذكي"))
 
                         except Exception as e:
-                            self.stdout.write(self.style.WARNING(f"⚠️ فشل سحب الوصف: {e}"))
+                            self.stdout.write(self.style.ERROR(f"💥 خطأ في سحب الوصف: {e}"))
 
-                            
                     name        = captured_data.get("name", "").strip()
                     phone       = captured_data.get("phone", "").strip()
                     description = captured_data.get("description", "").strip()
@@ -297,6 +345,8 @@ class Command(BaseCommand):
                         name = ""
                     if not is_valid_phone(phone):
                         phone = ""
+                    if not is_valid_description(description):
+                        description = ""
 
                     self.stdout.write(f"📡 Network → الاسم: '{name}' | الرقم: '{phone}'")
 
