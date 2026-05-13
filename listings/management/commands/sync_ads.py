@@ -5,9 +5,9 @@ from listings.models import Property
 from django.utils.dateparse import parse_datetime
 
 class Command(BaseCommand):
-    help = 'مزامنة العروض مع جلب العنوان المكتوب في الموقع بدقة'
+    help = 'مزامنة العروض من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2OWRiOWIzYjUyYzc1YTQ1MTA5NTdjZmEiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3NTk5OTgwM30.aOxAeOynlpYG8IZuBqVnKmnfn_a0peZ1tGOWHEdXxw0"
+    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2OWVhNWZkZjBlMzlkNDUxNzNiODgzODYiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3Njk2NzY0N30.i-crBj8E-vaqD7psXMAXtWeiJnJtmbUgc-KF5de6Sd8"
 
     HEADERS = {
         "authorization": f"Bearer {TOKEN}",
@@ -20,14 +20,8 @@ class Command(BaseCommand):
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
 
     def build_title(self, item):
-        """
-        بناء العنوان بنفس طريقة الموقع:
-        نوع العقار + النوع الفرعي (لو موجود) + الغرض
-        مثال: شقة روف للبيع
-        """
         parts = []
 
-        # 1. نوع العقار الرئيسي → "شقة"
         prop_type = (
             item.get("propertyType", {}).get("name_ar")
             or item.get("propertyType", {}).get("propertyType_ar")
@@ -37,7 +31,6 @@ class Command(BaseCommand):
         if prop_type:
             parts.append(prop_type)
 
-        # 2. النوع الفرعي → "روف" (الحقل اللي بيحمل التخصص)
         sub_type = (
             item.get("propertySubType", {}).get("name_ar")
             or item.get("subType", {}).get("name_ar")
@@ -48,17 +41,14 @@ class Command(BaseCommand):
         if sub_type:
             parts.append(sub_type)
 
-        # 3. الغرض → "للبيع" أو "للإيجار"
         purpose_raw = item.get("purpose", "")
         purpose_label = self.PURPOSE_MAP.get(purpose_raw, "")
         if purpose_label:
             parts.append(purpose_label)
 
-        # لو اتجمعت الأجزاء رجّع العنوان المركب
         if parts:
             return " ".join(parts)
 
-        # Fallback: لو مفيش حاجة خالص
         return item.get("title", "عقار").strip() or "عقار"
 
     def handle(self, *args, **options):
@@ -66,6 +56,7 @@ class Command(BaseCommand):
 
     async def fetch_and_sync_ads(self):
         total_saved = 0
+        total_updated = 0
         current_page = 1
 
         async with httpx.AsyncClient(headers=self.HEADERS) as client:
@@ -74,10 +65,12 @@ class Command(BaseCommand):
                 data = await self.safe_fetch(client, current_page)
 
                 if not data or not isinstance(data, dict):
+                    self.stdout.write(self.style.ERROR("❌ لم يتم استلام بيانات، إيقاف."))
                     break
 
                 ads_list = data.get("data", [])
                 if not ads_list:
+                    self.stdout.write(self.style.WARNING("⚠️ الصفحة فارغة، إيقاف."))
                     break
 
                 for item in ads_list:
@@ -86,64 +79,75 @@ class Command(BaseCommand):
                         continue
 
                     try:
-                        purpose_raw = item.get("purpose", "")
-                        contract_type = self.PURPOSE_MAP.get(purpose_raw, "غير محدد")
-
                         final_title = self.build_title(item)
 
+                        # ✅ price_display حقل CharField → نخزن كـ string
                         raw_price = item.get("price", 0)
                         try:
-                            clean_price = float(raw_price) if raw_price else 0.0
-                        except:
-                            clean_price = 0.0
+                            price_val = f"{float(raw_price):,.0f}" if raw_price else "0"
+                        except (ValueError, TypeError):
+                            price_val = "0"
 
                         raw_area = item.get("area", 0)
                         try:
-                            clean_area = float(raw_area) if raw_area else 0.0
-                        except:
-                            clean_area = 0.0
+                            clean_area = float(raw_area) if raw_area else None
+                        except (ValueError, TypeError):
+                            clean_area = None
 
+                        # ✅ الحقول مطابقة للموديل بالظبط
                         obj, created = await Property.objects.aupdate_or_create(
                             external_id=ad_id,
                             defaults={
-                                'title': final_title,
-                                'price': clean_price,
-                                'area_sqm': clean_area,
-                                'city': item.get("city", {}).get("name_ar", ""),
-                                'district': item.get("district", {}).get("name_ar", ""),
-                                'contract_type': contract_type,
-                                'ad_link': f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
-                                'created_at': parse_datetime(item.get("createdAt")) if item.get("createdAt") else None
+                                'title':         final_title,
+                                'price_display': price_val,
+                                'area':          clean_area,
+                                'city':          item.get("city", {}).get("name_ar", ""),
+                                'district':      item.get("district", {}).get("name_ar", ""),
+                                'purpose':       self.PURPOSE_MAP.get(item.get("purpose", ""), "غير محدد"),
+                                'link':          f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
+                                'created_at':    parse_datetime(item.get("createdAt")) if item.get("createdAt") else None,
                             }
                         )
 
-                        status = "🆕 [حفظ]" if created else "🟡 [تحديث]"
-                        style = self.style.SUCCESS if created else self.style.WARNING
-                        self.stdout.write(style(f"{status} {final_title}"))
-
                         if created:
                             total_saved += 1
+                            self.stdout.write(self.style.SUCCESS(f"🆕 [حفظ] {final_title} | {price_val} ر.س"))
+                        else:
+                            total_updated += 1
+                            self.stdout.write(self.style.WARNING(f"🟡 [تحديث] {final_title}"))
 
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في العرض {ad_id}: {e}"))
 
+                # ✅ شرط إيقاف الـ pagination الصحيح
                 if not data.get("hasNextPage"):
+                    self.stdout.write("✅ وصلنا لآخر صفحة.")
                     break
 
                 current_page = data.get("nextPage", current_page + 1)
                 await asyncio.sleep(1.5)
 
-        self.stdout.write(self.style.SUCCESS(f"🎉 تم الانتهاء! إجمالي المحفوظ: {total_saved}"))
+        self.stdout.write(self.style.SUCCESS(
+            f"🎉 تم الانتهاء! محفوظ: {total_saved} | محدّث: {total_updated}"
+        ))
 
     async def safe_fetch(self, client, page, retry=0):
         url = "https://api.dealapp.sa/production/ad"
         try:
             resp = await client.get(url, params={"page": page, "limit": 10}, timeout=20.0)
+
             if resp.status_code == 200:
                 return resp.json()
+
             if resp.status_code == 429 and retry < 5:
-                await asyncio.sleep(10 * (retry + 1))
+                wait = 10 * (retry + 1)
+                self.stdout.write(self.style.WARNING(f"⏳ Rate limit، انتظار {wait}s..."))
+                await asyncio.sleep(wait)
                 return await self.safe_fetch(client, page, retry + 1)
+
+            self.stdout.write(self.style.ERROR(f"🚫 API Error: {resp.status_code} - {resp.text[:150]}"))
             return None
-        except:
+
+        except Exception as e:
+            self.stdout.write(self.style.ERROR(f"📡 Connection Error: {e}"))
             return None

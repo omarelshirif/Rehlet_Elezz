@@ -115,7 +115,7 @@ class Command(BaseCommand):
         def matching_logic():
             matching_requests = PropertyRequest.objects.filter(
                 city=prop.city,
-                property_type=prop.contract_type,
+                property_type=prop.purpose,
                 min_price__lte=prop.price,
                 max_price__gte=prop.price
             )
@@ -207,7 +207,7 @@ class Command(BaseCommand):
             page.on("response", handle_response)
 
             for prop in properties_to_update:
-                link = prop.ad_link
+                link = prop.link
                 if not link:
                     continue
 
