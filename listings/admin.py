@@ -4,8 +4,8 @@ from .models import Customer, Property, PropertyImage, PropertyRequest, Inquiry,
 
 
 class PropertyImageInline(admin.TabularInline):
-    model          = PropertyImage
-    extra          = 1
+    model           = PropertyImage
+    extra           = 1
     readonly_fields = ['image_preview']
 
     @admin.display(description="معاينة")
@@ -29,19 +29,16 @@ class PropertyRequestInline(admin.TabularInline):
 
 @admin.register(Property)
 class PropertyAdmin(admin.ModelAdmin):
-    list_display   = ['title', 'price_display', 'city', 'district', 'purpose', 'owner_link', 'img_count', 'created_at']
-    list_filter    = ['city', 'purpose', 'created_at']
-    search_fields  = ['title', 'address', 'advertiser_phone', 'advertiser_name', 'external_id']
-    inlines        = [PropertyImageInline, PropertyMatchInline]
+    list_display    = ['title', 'price_display', 'city', 'district', 'purpose', 'owner_link', 'img_count', 'created_at']
+    list_filter     = ['city', 'purpose', 'created_at']
+    search_fields   = ['title', 'address', 'advertiser_phone', 'advertiser_name', 'external_id']
+    inlines         = [PropertyImageInline, PropertyMatchInline]
     readonly_fields = ['external_id', 'link', 'created_at']
 
     @admin.display(description="المعلن / المالك")
     def owner_link(self, obj):
         if obj.owner:
-            return format_html(
-                '<a href="/admin/listings/customer/{}/change/">{}</a>',
-                obj.owner.id, obj.owner.name
-            )
+            return format_html('<a href="/admin/listings/customer/{}/change/">{}</a>', obj.owner.id, obj.owner.name)
         return "غير مرتبط"
 
     @admin.display(description="الصور")
@@ -65,24 +62,116 @@ class CustomerAdmin(admin.ModelAdmin):
 
 @admin.register(PropertyRequest)
 class PropertyRequestAdmin(admin.ModelAdmin):
-    list_display  = ['customer', 'property_type', 'purpose', 'city', 'min_price', 'max_price', 'created_at']
+    list_display  = ['customer', 'property_type', 'purpose', 'city', 'area', 'price_display', 'created_at']
     list_filter   = ['city', 'property_type', 'purpose']
     search_fields = ['customer__name', 'customer__phone']
 
 
 @admin.register(PropertyMatch)
 class PropertyMatchAdmin(admin.ModelAdmin):
-    list_display  = ['property', 'customer_name', 'match_score', 'is_sent_to_customer', 'is_handled', 'whatsapp_action']
-    list_filter   = ['is_sent_to_customer', 'is_handled']
-    search_fields = ['property__title', 'request__customer__name']
+    list_display    = ['match_summary', 'match_score', 'is_handled', 'is_sent_to_customer', 'whatsapp_action', 'created_at']
+    list_filter     = ['is_sent_to_customer', 'is_handled']
+    search_fields   = ['property__title', 'request__customer__name', 'request__customer__phone']
+    readonly_fields = ['match_detail_panel']
 
-    @admin.display(description="العميل")
-    def customer_name(self, obj):
+    # ✅ عرض ملخص في القائمة
+    @admin.display(description="الطلب ↔ العقار")
+    def match_summary(self, obj):
         return format_html(
-            '<a href="/admin/listings/customer/{}/change/">{}</a>',
-            obj.request.customer.id,
-            obj.request.customer.name
+            '<div style="line-height:1.8">'
+            '<b style="color:#1a73e8">👤 {}</b> — {} {} في {}<br>'
+            '<b style="color:#2e7d32">🏠 {}</b> — {} | {} ر.س'
+            '</div>',
+            obj.request.customer.name,
+            obj.request.property_type,
+            obj.request.purpose,
+            obj.request.city,
+            obj.property.title,
+            obj.property.district or '—',
+            obj.property.price_display or '—',
         )
+
+    # ✅ لوحة تفصيلية داخل صفحة التعديل
+    @admin.display(description="📋 تفاصيل المطابقة الكاملة")
+    def match_detail_panel(self, obj):
+        req  = obj.request
+        prop = obj.property
+
+        return format_html(
+            '''
+            <div style="display:flex; gap:20px; flex-wrap:wrap; font-family:Arial; direction:rtl;">
+
+              <!-- الطلب -->
+              <div style="flex:1; min-width:300px; background:#e8f4fd; border-radius:10px; padding:16px; border:1px solid #90caf9;">
+                <h3 style="color:#1565c0; margin-top:0">📋 الطلب</h3>
+                <table style="width:100%; border-collapse:collapse;">
+                  <tr><td style="padding:4px 8px; color:#555">👤 العميل</td>
+                      <td><b>{}</b> — {}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🏷️ نوع العقار</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🎯 الغرض</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🌆 المدينة</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">📍 الأحياء</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">📐 المساحة</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">💰 السعر</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🔗 الرابط</td>
+                      <td><a href="{}" target="_blank">فتح الطلب</a></td></tr>
+                </table>
+              </div>
+
+              <!-- العقار -->
+              <div style="flex:1; min-width:300px; background:#e8f5e9; border-radius:10px; padding:16px; border:1px solid #a5d6a7;">
+                <h3 style="color:#2e7d32; margin-top:0">🏠 العقار</h3>
+                <table style="width:100%; border-collapse:collapse;">
+                  <tr><td style="padding:4px 8px; color:#555">🏷️ العنوان</td>
+                      <td><b>{}</b></td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🎯 الغرض</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🌆 المدينة</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">📍 الحي</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">📐 المساحة</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">💰 السعر</td>
+                      <td>{}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">👤 المعلن</td>
+                      <td>{} — {}</td></tr>
+                  <tr><td style="padding:4px 8px; color:#555">🔗 الرابط</td>
+                      <td><a href="{}" target="_blank">فتح الإعلان</a></td></tr>
+                </table>
+              </div>
+
+            </div>
+            ''',
+            # الطلب
+            req.customer.name, req.customer.phone,
+            req.property_type or '—',
+            req.purpose or '—',
+            req.city or '—',
+            req.district or '—',
+            req.area or '—',
+            req.price_display or '—',
+            req.link or '#',
+            # العقار
+            prop.title,
+            prop.purpose or '—',
+            prop.city or '—',
+            prop.district or '—',
+            prop.area or '—',
+            prop.price_display or '—',
+            prop.advertiser_name or '—',
+            prop.advertiser_phone or '—',
+            prop.link or '#',
+        )
+
+    def get_fields(self, request, obj=None):
+        return ['match_detail_panel', 'match_score', 'is_handled', 'is_sent_to_customer']
 
     @admin.display(description="واتساب")
     def whatsapp_action(self, obj):

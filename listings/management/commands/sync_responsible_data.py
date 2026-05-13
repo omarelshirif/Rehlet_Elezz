@@ -15,6 +15,17 @@ FAKE_NAMES = {
     "name", "", None
 }
 
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+
+IMAGE_BLACKLIST_KEYWORDS = (
+    "logo", "icon", "avatar", "flag", "banner",
+    "placeholder", "spinner", "loading", "pixel",
+    "tracking", "analytics", "ads", "advert",
+)
+
+MAX_IMAGES_PER_PROPERTY = 10
+
+
 def is_valid_name(n):
     if not n or not isinstance(n, str):
         return False
@@ -32,6 +43,15 @@ def is_valid_phone(p):
         return False
     return "05" in p or "966" in p
 
+def is_valid_image_url(url):
+    if not isinstance(url, str):
+        return False
+    url_lower = url.lower()
+    has_valid_ext  = any(ext in url_lower for ext in IMAGE_EXTENSIONS)
+    is_blacklisted = any(kw in url_lower for kw in IMAGE_BLACKLIST_KEYWORDS)
+    is_reachable   = url.startswith("http") or url.startswith("/")
+    return has_valid_ext and not is_blacklisted and is_reachable
+
 def deep_search_json(data, target_keys):
     results = []
     if isinstance(data, dict):
@@ -45,19 +65,30 @@ def deep_search_json(data, target_keys):
             results.extend(deep_search_json(item, target_keys))
     return results
 
+
 class Command(BaseCommand):
-    help = 'سحب شامل للاسم، الرقم، والصور مع المطابقة والإشعارات'
+    help = 'سحب شامل للاسم، الرقم، والصور — للعقارات اللي عندها مطابقة فقط'
 
     async def download_images(self, prop, image_urls):
+        existing_count = await sync_to_async(
+            lambda: PropertyImage.objects.filter(property=prop).count()
+        )()
+        remaining_slots = MAX_IMAGES_PER_PROPERTY - existing_count
+        if remaining_slots <= 0:
+            self.stdout.write(f"📸 العقار وصل للحد الأقصى من الصور ({MAX_IMAGES_PER_PROPERTY}).")
+            return
+
+        urls_to_download = image_urls[:remaining_slots]
+
         async with httpx.AsyncClient() as client:
-            for url in image_urls:
+            for url in urls_to_download:
                 try:
                     if not url.startswith('http'):
                         url = f"https://dealapp.sa{url}"
                     res = await client.get(url, timeout=30.0)
                     if res.status_code == 200:
                         file_name = url.split('/')[-1].split('?')[0]
-                        if not file_name.endswith(('.png', '.jpg', '.jpeg', '.webp')):
+                        if not any(file_name.endswith(ext) for ext in IMAGE_EXTENSIONS):
                             file_name += ".jpg"
                         def save_img():
                             img = PropertyImage(property=prop)
@@ -73,12 +104,12 @@ class Command(BaseCommand):
             f"📱 رقم العميل: {request_obj.customer.phone}\n"
             f"🏠 طلب العميل: {request_obj.property_type} في {request_obj.city}\n\n"
             f"✅ العقار المطابق: {property_obj.title}\n"
-            f"💰 السعر: {property_obj.price_display or 'غير محدد'} ر.س\n"  # ✅ price_display
-            f"📍 الرابط: {property_obj.link or 'غير متوفر'}"               # ✅ link
+            f"💰 السعر: {property_obj.price_display or 'غير محدد'} ر.س\n"
+            f"📍 الرابط: {property_obj.link or 'غير متوفر'}"
         )
 
         async with httpx.AsyncClient() as client:
-            telegram_token = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc"
+            telegram_token   = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc"
             telegram_chat_id = "5437511403"
 
             if telegram_token != "ضع_توكن_هنا":
@@ -89,7 +120,7 @@ class Command(BaseCommand):
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(f"⚠️ فشل تليجرام: {e}"))
 
-            whatsapp_token = "ضع_توكن_الواتساب_هنا"
+            whatsapp_token  = "ضع_توكن_الواتساب_هنا"
             phone_number_id = "ضع_رقم_الهوية_هنا"
             recipient_phone = "ضع_رقمك_هنا"
 
@@ -111,16 +142,10 @@ class Command(BaseCommand):
     async def check_and_create_matches(self, prop):
         def matching_logic():
             filters = Q(city=prop.city)
-
-            # ✅ property_type من الموديل الصح
             if prop.property_type:
                 filters &= Q(property_type=prop.property_type)
-
-            # ✅ purpose بدل contract_type
             if prop.purpose:
                 filters &= Q(purpose=prop.purpose)
-
-            # ✅ price_display هو CharField، نحوله لرقم للمقارنة
             if prop.price_display:
                 try:
                     price_num = float(str(prop.price_display).replace(",", "").strip())
@@ -129,7 +154,6 @@ class Command(BaseCommand):
                     pass
 
             matching_requests = PropertyRequest.objects.filter(filters)
-
             new_matches = []
             for request in matching_requests:
                 match, created = PropertyMatch.objects.get_or_create(
@@ -142,7 +166,6 @@ class Command(BaseCommand):
             return new_matches
 
         matched_requests = await sync_to_async(matching_logic)()
-
         if matched_requests:
             self.stdout.write(self.style.SUCCESS(f"🎯 {len(matched_requests)} طلب مطابق!"))
             for req in matched_requests:
@@ -153,14 +176,20 @@ class Command(BaseCommand):
     async def run_scraper(self):
         def get_properties():
             empty_vals = ["", None, "غير متوفر", "اسم صاحب الحساب", "الاسم"]
-            return list(Property.objects.annotate(
-                img_count=Count('images')
-            ).filter(
-                Q(advertiser_name__in=empty_vals) |
-                Q(advertiser_phone__in=empty_vals) |
-                Q(description__isnull=True) | Q(description="") |
-                Q(img_count=0)
-            ).exclude(link="").exclude(link__isnull=True))  # ✅ link مش ad_link
+
+            return list(
+                Property.objects.annotate(img_count=Count('images'))
+                .filter(matches__isnull=False)          # ✅ الاسم الصح للـ related_name
+                .filter(
+                    Q(advertiser_name__in=empty_vals) |
+                    Q(advertiser_phone__in=empty_vals) |
+                    Q(description__isnull=True) | Q(description="") |
+                    Q(img_count=0)
+                )
+                .exclude(link="")
+                .exclude(link__isnull=True)
+                .distinct()
+            )
 
         properties_to_update = await sync_to_async(get_properties)()
 
@@ -168,7 +197,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS("✅ كل العقارات محدثة."))
             return
 
-        self.stdout.write(self.style.WARNING(f"📊 إجمالي العقارات: {len(properties_to_update)}"))
+        self.stdout.write(self.style.WARNING(f"📊 إجمالي العقارات ذات المطابقة: {len(properties_to_update)}"))
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=False)
@@ -206,14 +235,9 @@ class Command(BaseCommand):
                         if descriptions and not captured_data["description"]:
                             captured_data["description"] = descriptions[0]
 
-                        imgs = deep_search_json(json_data, ["images", "pictures", "url"])
+                        imgs = deep_search_json(json_data, ["images", "pictures", "media"])
                         if imgs:
-                            valid_imgs = [
-                                i for i in imgs
-                                if isinstance(i, str)
-                                and i.startswith(("http", "/"))
-                                and any(ext in i for ext in ("jpg", "png", "webp", "jpeg"))
-                            ]
+                            valid_imgs = [i for i in imgs if is_valid_image_url(i)]
                             captured_data["images"].extend(valid_imgs)
                     except:
                         pass
@@ -221,14 +245,14 @@ class Command(BaseCommand):
             page.on("response", handle_response)
 
             for prop in properties_to_update:
-                link = prop.link  # ✅ link مش ad_link
+                link = prop.link
                 if not link:
                     continue
 
                 self.stdout.write(f"\n🌐 جاري فتح الرابط: {link}")
-                captured_data["name"] = ""
-                captured_data["phone"] = ""
-                captured_data["images"] = []
+                captured_data["name"]        = ""
+                captured_data["phone"]       = ""
+                captured_data["images"]      = []
                 captured_data["description"] = ""
 
                 try:
@@ -244,29 +268,35 @@ class Command(BaseCommand):
 
                     if not captured_data["description"]:
                         try:
-                            desc_content = await page.locator("h4.typographyTextSmLd5Normal").first.inner_text()
-                            captured_data["description"] = desc_content.strip()
-                        except:
-                            pass
+                            # ✅ استنى العنصر يظهر فعلاً في الصفحة
+                            await page.wait_for_selector(
+                                "h4.typographyTextSmLd5Normal",
+                                timeout=8000,
+                                state="visible"
+                            )
+                            description_html = await page.locator(
+                                "h4.typographyTextSmLd5Normal"
+                            ).first.evaluate("el => el.innerHTML")
 
-                        if not captured_data["description"]:
-                            try:
-                                desc_content = await page.locator(
-                                    "xpath=//*[contains(text(),'التفاصيل')]/following-sibling::*"
-                                ).first.inner_text()
-                                captured_data["description"] = desc_content.strip()
-                            except:
-                                pass
+                            description_clean = re.sub(r"<br\s*/?>", "\n", description_html, flags=re.IGNORECASE)
+                            description_clean = re.sub(r"<[^>]+>", "", description_clean).strip()
 
-                    name = captured_data.get("name", "").strip()
+                            if description_clean:
+                                captured_data["description"] = description_clean
+                                self.stdout.write(self.style.SUCCESS(f"📝 وصف: {description_clean[:80]}..."))
+
+                        except Exception as e:
+                            self.stdout.write(self.style.WARNING(f"⚠️ فشل سحب الوصف: {e}"))
+
+                            
+                    name        = captured_data.get("name", "").strip()
+                    phone       = captured_data.get("phone", "").strip()
+                    description = captured_data.get("description", "").strip()
+
                     if not is_valid_name(name):
                         name = ""
-
-                    phone = captured_data.get("phone", "").strip()
                     if not is_valid_phone(phone):
                         phone = ""
-
-                    description = captured_data.get("description", "").strip()
 
                     self.stdout.write(f"📡 Network → الاسم: '{name}' | الرقم: '{phone}'")
 
@@ -297,12 +327,11 @@ class Command(BaseCommand):
                             "Array.from(document.querySelectorAll('img')).map(i => i.src)"
                         )
                         captured_data["images"] = [
-                            img for img in dom_images
-                            if "logo" not in img.lower() and "icon" not in img.lower()
+                            img for img in dom_images if is_valid_image_url(img)
                         ]
 
                     if name or phone:
-                        prop.advertiser_name = name if name else prop.advertiser_name
+                        prop.advertiser_name  = name  if name  else prop.advertiser_name
                         prop.advertiser_phone = phone if phone else prop.advertiser_phone
                         if description:
                             prop.description = description
@@ -322,7 +351,7 @@ class Command(BaseCommand):
                                 return customer
 
                             customer_obj = await sync_to_async(get_or_create_customer)(phone, name)
-                            prop.owner = customer_obj # type: ignore[assignment]
+                            prop.owner = customer_obj  # type: ignore[assignment]
 
                         await prop.asave()
                         self.stdout.write(self.style.SUCCESS(
@@ -334,13 +363,13 @@ class Command(BaseCommand):
                     else:
                         self.stdout.write(self.style.WARNING(f"⚠️ لم يُستخرج بيانات: {link}"))
 
-                    images_to_download = list(set(captured_data["images"]))
+                    images_to_download = list(dict.fromkeys(captured_data["images"]))
                     has_images = await sync_to_async(
                         lambda: PropertyImage.objects.filter(property=prop).exists()
                     )()
 
                     if images_to_download and not has_images:
-                        self.stdout.write(f"📸 جاري تحميل الصور ({len(images_to_download)})...")
+                        self.stdout.write(f"📸 جاري تحميل الصور ({min(len(images_to_download), MAX_IMAGES_PER_PROPERTY)} من {len(images_to_download)})...")
                         await self.download_images(prop, images_to_download)
                         self.stdout.write(self.style.SUCCESS("🖼️ تم حفظ الصور بنجاح."))
 
