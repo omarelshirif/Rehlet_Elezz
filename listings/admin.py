@@ -82,8 +82,8 @@ class CustomerAdmin(admin.ModelAdmin):
 
 @admin.register(PropertyRequest)
 class PropertyRequestAdmin(admin.ModelAdmin):
-    list_display  = ['customer', 'property_type', 'purpose', 'city', 'area', 'price_display', 'created_at']
-    list_filter   = ['city', 'property_type', 'purpose']
+    list_display  = ['customer', 'property_type', 'purpose', 'city', 'area', 'price_display', 'created_at', 'is_agency_request']
+    list_filter   = ['city', 'property_type', 'purpose', 'is_agency_request']
     search_fields = ['customer__name', 'customer__phone']
 
 @admin.register(PropertyMatch)
@@ -125,10 +125,3 @@ class PropertyMatchAdmin(admin.ModelAdmin):
             )
         except Exception:
             return "—"
-
-
-@admin.register(Inquiry)
-class InquiryAdmin(admin.ModelAdmin):
-    list_display  = ['customer', 'property', 'status', 'created_at']
-    list_filter   = ['status']
-    search_fields = ['customer__name', 'property__title']

@@ -2,11 +2,9 @@ import asyncio
 import httpx
 from django.core.management.base import BaseCommand
 from listings.models import Property
-from django.utils.dateparse import parse_datetime
 
 
 def extract_property_type(title: str) -> str:
-    """أول كلمة من العنوان = نوع العقار"""
     if not title:
         return ""
     return title.strip().split()[0]
@@ -15,7 +13,7 @@ def extract_property_type(title: str) -> str:
 class Command(BaseCommand):
     help = 'مزامنة العروض من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2OWVhNWZkZjBlMzlkNDUxNzNiODgzODYiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3Njk2NzY0N30.i-crBj8E-vaqD7psXMAXtWeiJnJtmbUgc-KF5de6Sd8"
+    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA0ZDIzNTBmZTc1M2EyNWU1YWQyMmEiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3ODcwMDg1M30.XrZykAclTX1G1gF9pyYhw-KKGpZ8gyV0VKKG3hMAJnU"
 
     HEADERS = {
         "authorization": f"Bearer {TOKEN}",
@@ -49,31 +47,27 @@ class Command(BaseCommand):
         if sub_type:
             parts.append(sub_type)
 
-        purpose_raw = item.get("purpose", "")
-        purpose_label = self.PURPOSE_MAP.get(purpose_raw, "")
+        purpose_label = self.PURPOSE_MAP.get(item.get("purpose", ""), "")
         if purpose_label:
             parts.append(purpose_label)
 
-        if parts:
-            return " ".join(parts)
-
-        return item.get("title", "عقار").strip() or "عقار"
+        return " ".join(parts) if parts else (item.get("title", "عقار").strip() or "عقار")
 
     def handle(self, *args, **options):
         asyncio.run(self.fetch_and_sync_ads())
 
     async def fetch_and_sync_ads(self):
-        total_saved = 0
+        total_saved   = 0
         total_updated = 0
-        current_page = 1
+        current_page  = 1
 
-        async with httpx.AsyncClient(headers=self.HEADERS) as client:
+        async with httpx.AsyncClient(headers=self.HEADERS, timeout=30.0) as client:
             while True:
                 self.stdout.write(f"📄 جاري فحص الصفحة {current_page}...")
                 data = await self.safe_fetch(client, current_page)
 
-                if not data or not isinstance(data, dict):
-                    self.stdout.write(self.style.ERROR("❌ لم يتم استلام بيانات، إيقاف."))
+                if not data:
+                    self.stdout.write(self.style.ERROR("🛑 فشل في جلب البيانات، إيقاف."))
                     break
 
                 ads_list = data.get("data", [])
@@ -89,7 +83,6 @@ class Command(BaseCommand):
                     try:
                         final_title = self.build_title(item)
 
-                        # ✅ price_display حقل CharField → نخزن كـ string
                         raw_price = item.get("price", 0)
                         try:
                             price_val = f"{float(raw_price):,.0f}" if raw_price else "0"
@@ -102,12 +95,11 @@ class Command(BaseCommand):
                         except (ValueError, TypeError):
                             clean_area = None
 
-                        # ✅ الحقول مطابقة للموديل بالظبط
                         obj, created = await Property.objects.aupdate_or_create(
                             external_id=ad_id,
                             defaults={
                                 'title':         final_title,
-                                'property_type': extract_property_type(final_title),  # ✅ أول كلمة
+                                'property_type': extract_property_type(final_title),
                                 'price_display': price_val,
                                 'area':          clean_area,
                                 'city':          item.get("city", {}).get("name_ar", ""),
@@ -116,6 +108,7 @@ class Command(BaseCommand):
                                 'link':          f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
                             }
                         )
+
                         if created:
                             total_saved += 1
                             self.stdout.write(self.style.SUCCESS(f"🆕 [حفظ] {final_title} | {price_val} ر.س"))
@@ -126,35 +119,42 @@ class Command(BaseCommand):
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في العرض {ad_id}: {e}"))
 
-                # ✅ شرط إيقاف الـ pagination الصحيح
+                # ===== Pagination =====
                 if not data.get("hasNextPage"):
                     self.stdout.write("✅ وصلنا لآخر صفحة.")
                     break
 
                 current_page = data.get("nextPage", current_page + 1)
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(1.5)  # ✅ نفس الـ sleep بالظبط
 
         self.stdout.write(self.style.SUCCESS(
-            f"🎉 تم الانتهاء! محفوظ: {total_saved} | محدّث: {total_updated}"
+            f"🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated}"
         ))
 
+    # ✅ نفس safe_fetch بالظبط بدون أي معالجة 403
     async def safe_fetch(self, client, page, retry=0):
         url = "https://api.dealapp.sa/production/ad"
+        params = {"limit": 10, "page": page}
+
         try:
-            resp = await client.get(url, params={"page": page, "limit": 10}, timeout=20.0)
+            resp = await client.get(url, params=params)
 
             if resp.status_code == 200:
                 return resp.json()
 
             if resp.status_code == 429 and retry < 5:
-                wait = 10 * (retry + 1)
-                self.stdout.write(self.style.WARNING(f"⏳ Rate limit، انتظار {wait}s..."))
-                await asyncio.sleep(wait)
+                wait_time = 5 * (retry + 1)
+                self.stdout.write(self.style.WARNING(
+                    f"⏳ Rate limit — انتظار {wait_time}s (محاولة {retry+1}/5)..."
+                ))
+                await asyncio.sleep(wait_time)
                 return await self.safe_fetch(client, page, retry + 1)
 
-            self.stdout.write(self.style.ERROR(f"🚫 API Error: {resp.status_code} - {resp.text[:150]}"))
+            self.stdout.write(self.style.ERROR(
+                f"🚫 API Error: {resp.status_code} — {resp.text[:150]}"
+            ))
             return None
 
         except Exception as e:
-            self.stdout.write(self.style.ERROR(f"📡 Connection Error: {e}"))
+            self.stdout.write(self.style.ERROR(f"🌐 Connection Error: {e}"))
             return None

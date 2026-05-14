@@ -1,0 +1,52 @@
+<div class="bg-white rounded-[2rem] shadow-lg hover:shadow-2xl transition-all duration-500 border border-slate-100 overflow-hidden group flex flex-col h-full">
+    
+    <div class="relative h-64 overflow-hidden">
+        {% if property.images.all %}
+            <img src="{{ property.images.first.image.url }}" alt="{{ property.title }}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700">
+        {% else %}
+            <div class="w-full h-full bg-slate-200 flex items-center justify-center text-slate-400">لا توجد صورة</div>
+        {% endif %}
+        
+        <div class="absolute top-4 right-4 bg-[#0f172a]/90 backdrop-blur-md text-[#eab308] px-4 py-1.5 rounded-full text-xs font-black border border-[#eab308]/30">
+            {{ property.property_type }}
+        </div>
+
+        <div class="absolute bottom-4 left-4 bg-[#eab308] text-[#0f172a] px-5 py-2 rounded-2xl font-black shadow-lg flex items-center gap-1">
+            <span class="text-lg">{{ property.price }}</span>
+            <span class="text-xs">ريال</span>
+        </div>
+    </div>
+    
+    <div class="p-6 flex flex-col flex-grow">
+        <div class="flex justify-between items-start mb-3">
+            <h3 class="text-xl font-bold text-[#0f172a] leading-tight group-hover:text-[#eab308] transition-colors">
+                {{ property.title|truncatechars:40 }}
+            </h3>
+        </div>
+
+        <p class="text-slate-500 text-sm mb-6 flex items-center gap-1">
+            <svg class="w-4 h-4 text-[#eab308]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path>
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path>
+            </svg>
+            {{ property.city }}، {{ property.district }}
+        </p>
+        
+        <div class="flex items-center gap-4 mb-8 text-slate-600">
+            <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">
+                <span class="text-sm font-bold">{{ property.bedrooms }}</span>
+                <span class="text-xs">غرف</span>
+            </div>
+            <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">
+                <span class="text-sm font-bold">{{ property.area }}</span>
+                <span class="text-xs">م²</span>
+            </div>
+        </div>
+
+        <div class="mt-auto pt-4 border-t border-slate-50">
+            <a href="{% url 'property_detail' property.id %}" class="w-full bg-[#0f172a] text-white py-4 rounded-2xl font-bold text-center block hover:bg-[#1e293b] transition-all shadow-lg hover:shadow-[#0f172a]/20">
+                عرض كافة التفاصيل
+            </a>
+        </div>
+    </div>
+</div>

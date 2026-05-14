@@ -21,6 +21,7 @@ class Customer(models.Model):
 
 class Property(models.Model):
     external_id    = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف الإعلان")
+    is_agency_property = models.BooleanField(default=False, verbose_name="عقار خاص برحلة العز")
 
     # البيانات الأساسية
     title          = models.CharField(max_length=200, verbose_name="العنوان")
@@ -71,14 +72,38 @@ class Property(models.Model):
 
 
 class PropertyRequest(models.Model):
+
+    REQUEST_TYPE_CHOICES = [
+        ('شراء', 'شراء'),
+        ('إيجار', 'إيجار'),
+    ]
+
+    PROPERTY_TYPE_CHOICES = [
+        ('أراضي', 'أراضي'),
+        ('فلل وقصور', 'فلل وقصور'),
+        ('شقق وغرف', 'شقق وغرف'),
+        ('دور', 'دور'),
+        ('عمائر وأبراج', 'عمائر وأبراج'),
+        ('محلات ومعارض', 'محلات ومعارض'),
+        ('شاليهات واستراحات', 'شاليهات واستراحات'),
+        ('مزارع وأحواش', 'مزارع وأحواش'),
+        ('تجارية وخدمية', 'تجارية وخدمية'),
+        ('صناعية ولوجستية', 'صناعية ولوجستية'),
+    ]
+
+    request_type = models.CharField(max_length=20, choices=REQUEST_TYPE_CHOICES, verbose_name="نوع الطلب")
+    property_type = models.CharField(max_length=50, choices=PROPERTY_TYPE_CHOICES, verbose_name="نوع العقار")
     external_id    = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف الطلب الخارجي")
     title          = models.CharField(max_length=255, null=True, blank=True, verbose_name="اسم الطلب")
     customer       = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='requests')
+    property_category = models.CharField(max_length=50, verbose_name="تصنيف العقار")
     property_type  = models.CharField(max_length=100, verbose_name="نوع العقار المطلوب")
-    purpose        = models.CharField(max_length=50, verbose_name="الغرض (بيع/إيجار)")
+    purpose        = models.CharField(max_length=50, verbose_name="الغرض (شراء/إيجار)")
     area           = models.CharField(max_length=100, null=True, blank=True, verbose_name="المساحة المطلوبة")
-    city           = models.CharField(max_length=100)
-    district       = models.CharField(max_length=100, null=True, blank=True)
+    region = models.CharField(max_length=100, verbose_name="المنطقة", default="منطقة مكة المكرمة")
+    city = models.CharField(max_length=100, verbose_name="المدينة")    
+    district = models.TextField(verbose_name="الأحياء المطلوبة")
+    is_agency_request = models.BooleanField(default=True, verbose_name="طلب خاص برحلة العز")
     price_display  = models.CharField(max_length=100, null=True, blank=True, verbose_name="عرض السعر (نص)")
     min_price      = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     max_price      = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
