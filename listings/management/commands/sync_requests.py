@@ -1,20 +1,69 @@
 import asyncio
+import random
 import httpx
 from django.core.management.base import BaseCommand
 from listings.models import PropertyRequest, Customer
 
+
+USER_AGENTS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+]
+
+
+def get_random_headers(token: str) -> dict:
+    ua         = random.choice(USER_AGENTS)
+    is_chrome  = "Chrome" in ua
+    is_firefox = "Firefox" in ua
+
+    headers = {
+        "authorization":   f"Bearer {token}",
+        "accept":          "application/json, text/plain, */*",
+        "accept-language": "ar-SA,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+        "accept-encoding": "gzip, deflate, br",
+        "referer":         "https://dealapp.sa/ar/requests",
+        "origin":          "https://dealapp.sa",
+        "user-agent":      ua,
+        "connection":      "keep-alive",
+        "cache-control":   "no-cache",
+        "pragma":          "no-cache",
+    }
+
+    if is_chrome:
+        headers.update({
+            "sec-ch-ua":          '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+            "sec-ch-ua-mobile":   "?0",
+            "sec-ch-ua-platform": '"Windows"' if "Windows" in ua else '"macOS"',
+            "sec-fetch-dest":     "empty",
+            "sec-fetch-mode":     "cors",
+            "sec-fetch-site":     "same-site",
+        })
+    elif is_firefox:
+        headers.update({
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-site",
+            "te":             "trailers",
+        })
+
+    return headers
+
+
+async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
+    delay = random.uniform(min_sec, max_sec)
+    if random.random() < 0.15:
+        delay += random.uniform(3.0, 7.0)
+    await asyncio.sleep(delay)
+
+
 class Command(BaseCommand):
     help = 'مزامنة الطلبات من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2OWVhNWZkZjBlMzlkNDUxNzNiODgzODYiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3Njk2NzY0N30.i-crBj8E-vaqD7psXMAXtWeiJnJtmbUgc-KF5de6Sd8"
-
-    HEADERS = {
-        "authorization": f"Bearer {TOKEN}",
-        "accept": "application/json",
-        "accept-language": "ar",
-        "referer": "https://dealapp.sa/",
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
-    }
+    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA0ZDIzNTBmZTc1M2EyNWU1YWQyMmEiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3ODcwMDg1M30.XrZykAclTX1G1gF9pyYhw-KKGpZ8gyV0VKKG3hMAJnU"
 
     PURPOSE_MAP = {"BUY": "للبيع", "RENT": "للإيجار"}
 
@@ -22,12 +71,12 @@ class Command(BaseCommand):
         asyncio.run(self.fetch_and_sync())
 
     async def fetch_and_sync(self):
-        total_saved    = 0
-        total_updated  = 0
-        normal_page    = 1
-        serious_page   = 1
+        total_saved   = 0
+        total_updated = 0
+        normal_page   = 1
+        serious_page  = 1
 
-        async with httpx.AsyncClient(headers=self.HEADERS, timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             while True:
                 self.stdout.write(f"📄 جاري سحب الصفحة {normal_page}...")
                 data = await self.safe_fetch(client, normal_page, serious_page)
@@ -114,7 +163,6 @@ class Command(BaseCommand):
                         link = f"https://dealapp.sa/ar/request-details/{ad_id}"
 
                         # ===== 6. الحفظ =====
-                        # ✅ created_at مش في defaults لأنه auto_now_add
                         obj, created = await PropertyRequest.objects.aupdate_or_create(
                             external_id=ad_id,
                             defaults={
@@ -126,8 +174,8 @@ class Command(BaseCommand):
                                 'district':      district_names,
                                 'area':          area_str,
                                 'price_display': price_display,
-                                'min_price':     min_price_val,   # ✅ للمطابقة الرقمية
-                                'max_price':     max_price_val,   # ✅ للمطابقة الرقمية
+                                'min_price':     min_price_val,
+                                'max_price':     max_price_val,
                                 'link':          link,
                             }
                         )
@@ -142,40 +190,72 @@ class Command(BaseCommand):
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في الطلب {ad_id}: {e}"))
 
-                # ===== Pagination =====
                 if not data.get("hasNextNormalPage"):
                     self.stdout.write("✅ وصلنا لآخر صفحة.")
                     break
 
                 normal_page  = data.get("nextNormalPage", normal_page + 1)
                 serious_page += 1
-                await asyncio.sleep(1.5)
+                await human_delay(8.0, 15.0)
 
         self.stdout.write(self.style.SUCCESS(
             f"🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated}"
         ))
 
     async def safe_fetch(self, client, normal_page, serious_page, retry=0):
-        url    = "https://api.dealapp.sa/production/request"
-        params = {
-            "limit":        10,
-            "mixRequests":  "true",
-            "normalPage":   normal_page,
-            "seriousPage":  serious_page
+        url     = "https://api.dealapp.sa/production/request"
+        params  = {
+            "limit":       10,
+            "mixRequests": "true",
+            "normalPage":  normal_page,
+            "seriousPage": serious_page,
         }
+        headers = get_random_headers(self.TOKEN)
+
+        await asyncio.sleep(random.uniform(1.5, 3.5))
+
         try:
-            resp = await client.get(url, params=params)
+            resp = await client.get(url, params=params, headers=headers)
 
             if resp.status_code == 200:
                 return resp.json()
 
             if resp.status_code == 429 and retry < 5:
-                wait_time = 5 * (retry + 1)
-                self.stdout.write(self.style.WARNING(f"⏳ Rate limit — انتظار {wait_time}s (محاولة {retry+1}/5)..."))
+                base_wait = (2 ** retry) * 3
+                jitter    = random.uniform(1.0, 4.0)
+                wait_time = base_wait + jitter
+
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        wait_time = max(wait_time, float(retry_after))
+                    except ValueError:
+                        pass
+
+                self.stdout.write(self.style.WARNING(
+                    f"⏳ Rate limit — انتظار {wait_time:.1f}s (محاولة {retry+1}/5)..."
+                ))
                 await asyncio.sleep(wait_time)
                 return await self.safe_fetch(client, normal_page, serious_page, retry + 1)
 
-            self.stdout.write(self.style.ERROR(f"🚫 API Error: {resp.status_code} — {resp.text[:150]}"))
+            if resp.status_code == 403:
+                self.stdout.write(self.style.ERROR(
+                    "🔒 403 Forbidden — التوكن انتهت صلاحيته، جدّد الـ Bearer Token."
+                ))
+                return None
+
+            self.stdout.write(self.style.ERROR(
+                f"🚫 API Error: {resp.status_code} — {resp.text[:150]}"
+            ))
+            return None
+
+        except httpx.TimeoutException:
+            if retry < 3:
+                wait = random.uniform(5.0, 10.0)
+                self.stdout.write(self.style.WARNING(f"⏱️ Timeout — إعادة المحاولة بعد {wait:.1f}s..."))
+                await asyncio.sleep(wait)
+                return await self.safe_fetch(client, normal_page, serious_page, retry + 1)
+            self.stdout.write(self.style.ERROR("⏱️ Timeout متكرر، إيقاف."))
             return None
 
         except Exception as e:

@@ -24,6 +24,19 @@
                 </div>
             </div>
 
+            <div class="flex items-center justify-center bg-slate-50 border border-slate-200 rounded-2xl p-4 mt-4">
+                <label class="relative flex items-center cursor-pointer gap-4">
+                    <input type="checkbox" name="is_agency_property" value="True" 
+                           {% if request.GET.source != 'customer' %}checked{% endif %} 
+                           class="peer h-8 w-8 cursor-pointer appearance-none rounded-xl border-2 border-slate-300 checked:bg-[#0f172a] checked:border-[#0f172a] transition-all">
+                    <span class="absolute text-white opacity-0 peer-checked:opacity-100 top-1/2 right-4 transform translate-x-[11px] -translate-y-1/2 pointer-events-none">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
+                        </svg>
+                    </span>
+                    <span class="text-base font-black text-[#0f172a]">هذا العرض خاص بمكتب رحلة العز</span>
+                </label>
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div class="flex flex-col">
                     <label class="text-sm font-bold text-slate-700 mb-2">تصنيف العقار</label>
@@ -120,10 +133,6 @@
 </div>
 
 <script>
-// إعادة استخدام منطق القوائم الديناميكية (Category -> Type) و (Region -> City)
-// ... ضع هنا كود الـ JavaScript الخاص بالبيانات التي استخدمناها سابقاً ...
-
-// كود بسيط لمعاينة الصور قبل الرفع
 document.getElementById('imageInput').addEventListener('change', function(e) {
     const preview = document.getElementById('imagePreview');
     preview.innerHTML = '';

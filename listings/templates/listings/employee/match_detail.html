@@ -1,0 +1,141 @@
+{% extends 'listings/employee/employee_base.html' %}
+
+{% block admin_content %}
+<div class="max-w-6xl mx-auto space-y-10" dir="rtl">
+    
+    <div class="bg-[#0f172a] p-10 rounded-[3rem] shadow-2xl border-b-8 border-[#eab308] relative overflow-hidden text-white">
+        <div class="relative z-10">
+            <div class="flex justify-between items-start mb-6">
+                <div>
+                    <span class="bg-[#eab308] text-[#0f172a] px-4 py-1 rounded-full text-xs font-black uppercase mb-3 inline-block">تحليل الطلب الذكي</span>
+                    <h2 class="text-3xl font-black">{{ property_request.customer.name }}</h2>
+                    <p class="text-slate-400 font-bold mt-1 tracking-wide">{{ property_request.customer.phone }}</p>
+                </div>
+                <div class="text-left">
+                    <div class="text-sm text-slate-400 font-bold mb-1 uppercase tracking-widest">تاريخ الطلب</div>
+                    <div class="text-lg font-black text-[#eab308]">{{ property_request.created_at|date:"Y-m-d" }}</div>
+                </div>
+            </div>
+            
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-8 border-t border-white/10 pt-8">
+                <div>
+                    <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">نوع العقار</span>
+                    <span class="text-lg font-bold">{{ property_request.property_type }}</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">الغرض</span>
+                    <span class="text-lg font-bold">{{ property_request.purpose }}</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">المدينة / الحي</span>
+                    <span class="text-lg font-bold">{{ property_request.city }} - {{ property_request.district }}</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">الميزانية</span>
+                    <span class="text-xl font-black text-[#eab308]">{{ property_request.max_price|floatformat:0 }} ريال</span>
+                </div>
+            </div>
+        </div>
+        <svg class="absolute -left-10 -bottom-10 w-64 h-64 text-white/5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a8 8 0 100 16 8 8 0 000-16zm1 11H9v-2h2v2zm0-4H9V5h2v4z"></path></svg>
+    </div>
+
+    <div class="space-y-6">
+        <div class="flex justify-between items-center px-4">
+            <h3 class="text-2xl font-black text-[#0f172a]">العروض المطابقة 100% ({{ match_records.count }})</h3>
+            <button id="sendSelected" class="bg-green-600 text-white px-8 py-4 rounded-2xl font-black hover:bg-green-700 hover:scale-105 transition-all shadow-xl flex items-center gap-3">
+                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"></path></svg>
+                إرسال العروض المختارة
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 gap-6">
+            {% for match in match_records %}
+            <div class="bg-white p-8 rounded-[3rem] shadow-xl border border-slate-100 group hover:border-[#eab308] transition-all relative overflow-hidden">
+                
+                <div class="flex justify-between items-start mb-6 border-b border-slate-100 pb-6">
+                    <div class="flex items-center gap-6 z-10">
+                        <label class="relative flex items-center cursor-pointer">
+                            <input type="checkbox" class="peer h-10 w-10 cursor-pointer appearance-none rounded-2xl border-2 border-slate-200 checked:bg-[#eab308] checked:border-[#eab308] transition-all shadow-sm" name="property_select" data-title="{{ match.property.title }}" data-price="{{ match.property.price_display }}">
+                            <span class="absolute text-[#0f172a] opacity-0 peer-checked:opacity-100 top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
+                                </svg>
+                            </span>
+                        </label>
+                        <div>
+                            <h4 class="text-2xl font-black text-[#0f172a] group-hover:text-[#eab308] transition-colors">{{ match.property.title }}</h4>
+                            <div class="text-sm text-slate-400 font-bold mt-1">كود العرض: {{ match.property.id }}</div>
+                        </div>
+                    </div>
+
+                    <div class="text-left z-10">
+                        <div class="text-3xl font-black text-[#0f172a]">{{ match.property.price_display }}</div>
+                        <div class="text-xs text-[#eab308] font-black uppercase tracking-widest mt-1">السعر المطلوب</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-8 md:pl-16 z-10 relative">
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">نوع العقار</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{{ match.property.property_type }}</span>
+                    </div>
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">الغرض</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{{ match.property.purpose }}</span>
+                    </div>
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">المدينة / الحي</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{{ match.property.city }} - {{ match.property.district }}</span>
+                    </div>
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">المساحة</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{% if match.property.area %}{{ match.property.area }} م²{% else %}غير محدد{% endif %}</span>
+                    </div>
+                    
+                    {% if match.property.rooms %}
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">الغرف</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{{ match.property.rooms }}</span>
+                    </div>
+                    {% endif %}
+                    
+                    {% if match.property.bathrooms %}
+                    <div>
+                        <span class="block text-slate-400 text-xs font-black mb-1 uppercase tracking-tighter">دورات المياه</span>
+                        <span class="text-lg font-bold text-[#0f172a]">{{ match.property.bathrooms }}</span>
+                    </div>
+                    {% endif %}
+                </div>
+
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script>
+    document.getElementById('sendSelected').addEventListener('click', function() {
+        const selected = Array.from(document.querySelectorAll('input[name="property_select"]:checked'))
+            .map(cb => ({ title: cb.getAttribute('data-title'), price: cb.getAttribute('data-price') }));
+        
+        if (selected.length === 0) {
+            alert('من فضلك اختر عرضاً واحداً على الأقل لإرساله');
+            return;
+        }
+
+        const customerName = "{{ property_request.customer.name }}";
+        const customerPhone = "{{ property_request.customer.phone }}";
+        
+        let message = `أهلاً أستاذ ${customerName}، معك رحلة العز العقارية.\n\nبناءً على طلبك لـ (${"{{ property_request.property_type }}"}) في (${"{{ property_request.district }}"})، قمنا باختيار أفضل العروض المتوفرة لدينا حالياً:\n\n`;
+        
+        selected.forEach((item, index) => {
+            message += `${index + 1}. 📍 ${item.title}\n💰 السعر: ${item.price}\n------------------\n`;
+        });
+        
+        message += `\nهل ترغب في تحديد موعد لمعاينة هذه العقارات؟`;
+
+        const whatsappUrl = `https://wa.me/${customerPhone}?text=${encodeURIComponent(message)}`;
+        window.open(whatsappUrl, '_blank');
+    });
+</script>
+{% endblock %}

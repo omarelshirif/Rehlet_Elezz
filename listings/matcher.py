@@ -20,14 +20,13 @@ def find_matches_for_property(property_obj):
     requests = PropertyRequest.objects.filter(
         city__icontains=prop_city,
         purpose__icontains=prop_purpose,
-        property_type__icontains=prop_type,   # ✅ دايماً مفلتر
+        property_type__icontains=prop_type,
     )
     matches = []
     for req in requests:
         district_value = req.district or ""
         req_districts  = [norm_text(n) for n in district_value.split("-") if n.strip()]
 
-        # ✅ لو الطلب معندوش district، مش هيتطابق
         if not req_districts:
             continue
 

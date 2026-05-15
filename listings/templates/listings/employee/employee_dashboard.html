@@ -1,88 +1,269 @@
 {% extends 'listings/employee/employee_base.html' %}
-
+ 
 {% block admin_content %}
-<div class="grid grid-cols-1 md:grid-cols-3 gap-8 mb-12">
-    <div class="bg-white p-8 rounded-[2rem] shadow-xl border-r-8 border-[#eab308] relative overflow-hidden">
-        <div class="relative z-10">
-            <span class="text-slate-400 font-bold text-sm block mb-2">طلبات العقارات اليوم</span>
-            <h3 class="text-4xl font-black text-[#0f172a]">{{ daily_requests_count }}</h3>
-        </div>
-        <div class="absolute -bottom-4 -left-4 text-[#eab308]/10">
-            <svg class="w-24 h-24" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a8 8 0 100 16 8 8 0 000-16zm1 11H9v-2h2v2zm0-4H9V5h2v4z"></path></svg>
-        </div>
-    </div>
 
-    <div class="bg-white p-8 rounded-[2rem] shadow-xl border-r-8 border-[#0f172a] relative overflow-hidden">
-        <div class="relative z-10">
-            <span class="text-slate-400 font-bold text-sm block mb-2">العقارات المعروضة</span>
-            <h3 class="text-4xl font-black text-[#0f172a]">{{ total_properties_count }}</h3>
+<div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-6 mb-10">
+    
+    <a href="{% url 'employee_customers_list' %}" class="block bg-white p-8 rounded-[2.5rem] shadow-xl border-r-8 border-[#0f172a] hover:scale-105 transition-transform cursor-pointer">
+        <span class="text-slate-400 font-bold text-[11px] uppercase block mb-2 tracking-widest">إجمالي العملاء</span>
+        <div class="flex items-end justify-between">
+            <h3 class="text-4xl xl:text-5xl font-black text-[#0f172a]">{{ total_customers_count }}</h3>
+            <span class="text-green-600 text-[10px] font-black bg-green-50 border border-green-100 px-2 py-1 rounded-lg">نشط</span>
         </div>
-    </div>
+    </a>
 
-    <div class="bg-[#0f172a] p-8 rounded-[2.5rem] shadow-2xl flex items-center justify-center border-2 border-[#eab308]/20">
-        <a href="{% url 'add_property' %}" class="bg-[#eab308] text-[#0f172a] px-8 py-4 rounded-2xl font-black hover:scale-105 transition-transform shadow-xl shadow-yellow-500/20">
-            + إضافة عقار جديد
+    <a href="{% url 'employee_requests_list' %}" class="block bg-white p-8 rounded-[2.5rem] shadow-xl border-r-8 border-blue-500 hover:scale-105 transition-transform cursor-pointer">
+        <span class="text-slate-400 font-bold text-[11px] uppercase block mb-2 tracking-widest">إجمالي الطلبات</span>
+        <div class="flex items-end justify-between">
+            <h3 class="text-4xl xl:text-5xl font-black text-[#0f172a]">{{ total_requests_count }}</h3>
+            <div class="text-blue-500 bg-blue-50 p-2 rounded-lg">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            </div>
+        </div>
+    </a>
+ 
+    <a href="{% url 'employee_properties_list' %}?type=agency" class="block bg-[#0f172a] p-8 rounded-[2.5rem] shadow-xl border-r-8 border-[#eab308] hover:scale-105 transition-transform cursor-pointer">
+        <span class="text-slate-400 font-bold text-[11px] uppercase block mb-2 tracking-widest">عروض المكتب</span>
+        <div class="flex items-end justify-between">
+            <h3 class="text-4xl xl:text-5xl font-black text-[#eab308]">{{ agency_properties_count }}</h3>
+            <div class="text-slate-500 bg-white/5 p-2 rounded-lg">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
+            </div>
+        </div>
+    </a>
+ 
+    <a href="{% url 'employee_properties_list' %}?type=customer" class="block bg-white p-8 rounded-[2.5rem] shadow-xl border-r-8 border-slate-300 hover:scale-105 transition-transform cursor-pointer">
+        <span class="text-slate-400 font-bold text-[11px] uppercase block mb-2 tracking-widest">عروض خارجية</span>
+        <div class="flex items-end justify-between">
+            <h3 class="text-4xl xl:text-5xl font-black text-[#0f172a]">{{ customer_properties_count }}</h3>
+            <div class="text-slate-300 bg-slate-50 p-2 rounded-lg">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+            </div>
+        </div>
+    </a>
+ 
+    <a href="{% url 'employee_smart_matches' %}" class="block bg-amber-50 p-8 rounded-[2.5rem] shadow-xl border-2 border-[#eab308] relative overflow-hidden group hover:scale-105 transition-transform cursor-pointer">
+        <span class="text-amber-800 font-bold text-[11px] uppercase block mb-2 tracking-widest">مطابقات محتملة</span>
+        <div class="flex items-end justify-between relative z-10">
+            <h3 class="text-4xl xl:text-5xl font-black text-amber-600">{{ smart_matches_count }}</h3>
+            <div class="bg-amber-500 text-white p-2 rounded-lg shadow-lg shadow-amber-500/20">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+            </div>
+        </div>
+        <div class="absolute -bottom-2 -left-2 text-amber-200/40 group-hover:scale-110 transition-transform">
+            <svg class="w-24 h-24" fill="currentColor" viewBox="0 0 20 20">
+                <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.381z" clip-rule="evenodd"></path>
+            </svg>
+        </div>
+    </a>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-10">
+    
+    <div class="bg-[#0f172a] p-10 rounded-[3rem] shadow-2xl text-center border-2 border-[#eab308]/20 flex flex-col justify-center items-center group">
+        <a href="{% url 'add_property' %}" class="bg-[#eab308]/10 w-20 h-20 rounded-full flex items-center justify-center mb-6 group-hover:scale-110 group-hover:bg-[#eab308]/20 transition-all cursor-pointer">
+            <svg class="w-10 h-10 text-[#eab308] group-hover:rotate-90 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+            </svg>
+        </a>
+        <h4 class="text-2xl font-black text-white mb-2">المخزون العقاري</h4>
+        <p class="text-sm text-slate-400 mb-8 font-bold max-w-sm">أضف عرضاً عقارياً جديداً لقاعدة بيانات المكتب بكل سهولة</p>
+        <a href="{% url 'add_property' %}" class="bg-[#eab308] text-[#0f172a] py-4 px-8 rounded-2xl font-black hover:scale-105 transition-transform shadow-lg shadow-[#eab308]/20 text-lg">
+            إضافة عرض جديد
         </a>
     </div>
+
+    <div class="bg-white p-10 rounded-[3rem] shadow-xl text-center border border-slate-100 flex flex-col justify-center items-center group">
+        <a href="{% url 'add_request' %}" class="bg-blue-50 w-20 h-20 rounded-full flex items-center justify-center mb-6 group-hover:scale-110 group-hover:bg-blue-100 transition-all cursor-pointer">
+            <svg class="w-10 h-10 text-blue-600 group-hover:rotate-90 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+            </svg>
+        </a>
+        <h4 class="text-2xl font-black text-[#0f172a] mb-2">طلب عميل جديد</h4>
+        <p class="text-sm text-slate-400 mb-8 font-bold max-w-sm">سجل طلب العميل بدقة للبحث عن مطابقات له في المخزون</p>
+        <a href="{% url 'add_request' %}" class="bg-slate-100 text-[#0f172a] py-4 px-8 rounded-2xl font-black hover:bg-slate-200 transition-colors shadow-sm text-lg">
+            إضافة طلب الآن
+        </a>
+    </div>
+    
 </div>
 
-<div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
-    <div class="p-8 border-b border-slate-50 flex justify-between items-center">
-        <h3 class="text-xl font-black text-[#0f172a]">أحدث طلبات العملاء</h3>
-        <a href="{% url 'employee_requests_list' %}" class="text-[#eab308] font-bold text-sm hover:underline">عرض الكل</a>
+
+{# ========== بطاقات السحب من ديل أب ========== #}
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+ 
+    {# --- سحب الإعلانات --- #}
+    <div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
+        <div class="bg-[#0f172a] px-8 py-5 flex items-center gap-4">
+            <div class="bg-[#eab308]/10 p-3 rounded-2xl">
+                <svg class="w-6 h-6 text-[#eab308]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+            </div>
+            <div>
+                <h4 class="text-white font-black text-lg">سحب الإعلانات من ديل أب</h4>
+                <p class="text-slate-400 text-xs font-bold mt-0.5">مزامنة أحدث العروض العقارية تلقائياً</p>
+            </div>
+        </div>
+ 
+        <div class="p-8 space-y-5">
+
+            {# --- معلومات آخر سحب --- #}
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center gap-3">
+                <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <p class="text-xs font-bold text-slate-500">سيتوقف السحب تلقائياً عند الوصول لآخر عرض تم سحبه مسبقاً</p>
+            </div>
+
+            <div id="ads-status" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-bold text-slate-600 max-h-40 overflow-y-auto" dir="rtl"></div>
+ 
+            <div class="flex items-center justify-between text-sm font-bold text-slate-500">
+                <span>آخر مزامنة:</span>
+                <span id="ads-last-sync" class="text-[#0f172a]">{{ last_ads_sync|default:"لم تتم بعد" }}</span>
+            </div>
+ 
+            <button id="btn-sync-ads"
+                    onclick="runSync('ads')"
+                    class="w-full bg-[#0f172a] hover:bg-slate-800 text-[#eab308] font-black py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-3 group">
+                <svg id="ads-icon-arrow" class="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+                <svg id="ads-icon-spin" class="w-5 h-5 animate-spin hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span id="ads-btn-label">سحب العروض الجديدة</span>
+            </button>
+        </div>
     </div>
-    <div class="overflow-x-auto">
-        <table class="w-full text-right">
-            <thead class="bg-slate-50 text-slate-500 uppercase text-xs font-bold">
-                <tr>
-                    <th class="px-8 py-4">العميل</th>
-                    <th class="px-8 py-4">نوع الطلب</th>
-                    <th class="px-8 py-4">المنطقة/المدينة</th>
-                    <th class="px-8 py-4">الميزانية</th>
-                    <th class="px-8 py-4">التاريخ</th>
-                    <th class="px-8 py-4">الإجراء</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-50">
-                {% for req in recent_requests %}
-                <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="px-8 py-6">
-                        <div class="font-bold text-[#0f172a]">{{ req.customer.name }}</div>
-                        <div class="text-xs text-slate-400">{{ req.customer.phone }}</div>
-                    </td>
-                    
-                    <td class="px-8 py-6">
-                        <span class="px-3 py-1 bg-amber-50 text-[#0f172a] rounded-lg text-xs font-bold border border-[#eab308]/20">
-                            {{ req.request_type }} - {{ req.property_category }}
-                        </span>
-                    </td>
+ 
+    {# --- سحب الطلبات --- #}
+    <div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
+        <div class="bg-[#eab308] px-8 py-5 flex items-center gap-4">
+            <div class="bg-[#0f172a]/10 p-3 rounded-2xl">
+                <svg class="w-6 h-6 text-[#0f172a]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                </svg>
+            </div>
+            <div>
+                <h4 class="text-[#0f172a] font-black text-lg">سحب الطلبات من ديل أب</h4>
+                <p class="text-[#0f172a]/60 text-xs font-bold mt-0.5">مزامنة أحدث طلبات العملاء تلقائياً</p>
+            </div>
+        </div>
+ 
+        <div class="p-8 space-y-5">
 
-                    <td class="px-8 py-6">
-                        <div class="text-sm font-bold text-[#0f172a]">{{ req.region }}</div>
-                        <div class="text-xs text-slate-400">{{ req.city }}</div>
-                    </td>
+            {# --- معلومات آخر سحب --- #}
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center gap-3">
+                <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <p class="text-xs font-bold text-slate-500">سيتوقف السحب تلقائياً عند الوصول لآخر طلب تم سحبه مسبقاً</p>
+            </div>
 
-                    <td class="px-8 py-6">
-                        <div class="text-sm font-black text-[#0f172a]">
-                            {{ req.max_price }} <small class="text-[#eab308]">ريال</small>
-                        </div>
-                    </td>
-
-                    <td class="px-8 py-6 text-xs text-slate-400">
-                        {{ req.created_at|date:"Y-m-d" }}
-                    </td>
-
-                    <td class="px-8 py-6">
-                        <a href="https://wa.me/{{ req.customer_phone }}" target="_blank" class="text-green-600 hover:text-green-700 font-bold text-xs">واتساب</a>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="6" class="px-8 py-10 text-center text-slate-400 italic">لا توجد طلبات حديثة حالياً</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+            <div id="req-status" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-bold text-slate-600 max-h-40 overflow-y-auto" dir="rtl"></div>
+ 
+            <div class="flex items-center justify-between text-sm font-bold text-slate-500">
+                <span>آخر مزامنة:</span>
+                <span id="req-last-sync" class="text-[#0f172a]">{{ last_requests_sync|default:"لم تتم بعد" }}</span>
+            </div>
+ 
+            <button id="btn-sync-req"
+                    onclick="runSync('requests')"
+                    class="w-full bg-[#eab308] hover:bg-yellow-400 text-[#0f172a] font-black py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-3 group">
+                <svg id="req-icon-arrow" class="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                </svg>
+                <svg id="req-icon-spin" class="w-5 h-5 animate-spin hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span id="req-btn-label">سحب الطلبات الجديدة</span>
+            </button>
+        </div>
     </div>
+ 
 </div>
+{# ========== نهاية بطاقات السحب ========== #}
+ 
+<script>
+async function runSync(type) {
+    const isAds = type === 'ads';
+    const btn        = document.getElementById(isAds ? 'btn-sync-ads'    : 'btn-sync-req');
+    const statusBox  = document.getElementById(isAds ? 'ads-status'      : 'req-status');
+    const iconArrow  = document.getElementById(isAds ? 'ads-icon-arrow'  : 'req-icon-arrow');
+    const iconSpin   = document.getElementById(isAds ? 'ads-icon-spin'   : 'req-icon-spin');
+    const btnLabel   = document.getElementById(isAds ? 'ads-btn-label'   : 'req-btn-label');
+    const lastSync   = document.getElementById(isAds ? 'ads-last-sync'   : 'req-last-sync');
+
+    // حالة التحميل
+    btn.disabled = true;
+    btn.classList.add('opacity-70', 'cursor-not-allowed');
+    iconArrow.classList.add('hidden');
+    iconSpin.classList.remove('hidden');
+    btnLabel.textContent = 'جاري السحب...';
+    statusBox.classList.remove('hidden');
+    statusBox.innerHTML  = '<span class="text-slate-400">⏳ جاري البحث عن جديد...</span>';
+ 
+    try {
+        const resp = await fetch(`/employee/sync/${type}/`, {
+            method : 'POST',
+            headers: {
+                'X-CSRFToken' : getCookie('csrftoken'),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ fetch_new_only: true }),
+        });
+ 
+        const data = await resp.json();
+ 
+        if (data.success) {
+            statusBox.innerHTML = formatLog(data.log);
+            statusBox.scrollTop = statusBox.scrollHeight;
+            const now = new Date().toLocaleString('ar-SA', { dateStyle: 'short', timeStyle: 'short' });
+            lastSync.textContent = now;
+            btnLabel.textContent = '✅ تمت المزامنة!';
+            btn.classList.remove('opacity-70', 'cursor-not-allowed');
+            setTimeout(() => {
+                btnLabel.textContent = isAds ? 'سحب العروض الجديدة' : 'سحب الطلبات الجديدة';
+                btn.disabled = false;
+            }, 3000);
+        } else {
+            statusBox.innerHTML = `<span class="text-red-500">❌ ${data.error || 'حدث خطأ غير متوقع'}</span>`;
+            btnLabel.textContent = '❌ فشلت المزامنة';
+            btn.disabled = false;
+            btn.classList.remove('opacity-70', 'cursor-not-allowed');
+        }
+    } catch (err) {
+        statusBox.innerHTML = `<span class="text-red-500">🌐 خطأ في الاتصال: ${err.message}</span>`;
+        btnLabel.textContent = '❌ فشل الاتصال';
+        btn.disabled = false;
+        btn.classList.remove('opacity-70', 'cursor-not-allowed');
+    }
+ 
+    iconArrow.classList.remove('hidden');
+    iconSpin.classList.add('hidden');
+}
+ 
+function formatLog(log) {
+    if (!log) return '<span class="text-green-600">✅ اكتملت بدون سجل.</span>';
+    return log
+        .split('\n')
+        .filter(l => l.trim())
+        .map(line => {
+            if (line.includes('🆕') || line.includes('✅'))  return `<div class="text-green-600">${line}</div>`;
+            if (line.includes('🟡'))                          return `<div class="text-yellow-600">${line}</div>`;
+            if (line.includes('❌') || line.includes('🛑'))   return `<div class="text-red-500">${line}</div>`;
+            if (line.includes('⏳') || line.includes('📄'))   return `<div class="text-blue-500">${line}</div>`;
+            if (line.includes('🔁') || line.includes('⏹'))   return `<div class="text-slate-400">${line}</div>`;
+            return `<div class="text-slate-500">${line}</div>`;
+        })
+        .join('');
+}
+ 
+function getCookie(name) {
+    const value = `; ${document.cookie}`;
+    const parts = value.split(`; ${name}=`);
+    if (parts.length === 2) return parts.pop().split(';').shift();
+}
+</script>
 {% endblock %}
