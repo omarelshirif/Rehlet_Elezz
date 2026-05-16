@@ -52,7 +52,7 @@
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-6 py-8 border-y border-slate-100 my-8">
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-6 py-8 border-t border-slate-100 my-4">
                         <div class="text-center">
                             <span class="block text-slate-400 text-xs mb-1">المساحة</span>
                             <span class="text-xl font-black text-[#0f172a]">{{ property.area }} م²</span>
@@ -68,6 +68,41 @@
                         <div class="text-center">
                             <span class="block text-slate-400 text-xs mb-1">عمر العقار</span>
                             <span class="text-xl font-black text-[#0f172a]">{{ property.age|default:"جديد" }}</span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-6 py-8 border-b border-slate-100 mb-8">
+                        <div class="text-center">
+                            <span class="block text-slate-400 text-xs mb-1">الغرض</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.purpose|default:"-" }}</span>
+                        </div>
+                        <div class="text-center">
+                            <span class="block text-slate-400 text-xs mb-1">تصنيف العقار</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.property_category|default:"-" }}</span>
+                        </div>
+                        <div class="text-center">
+                            <span class="block text-slate-400 text-xs mb-1">الدور / الطابق</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.floor|default:"-" }}</span>
+                        </div>
+                        <div class="text-center">
+                            <span class="block text-slate-400 text-xs mb-1">عرض الشارع</span>
+                            <span class="text-xl font-black text-[#0f172a]">{% if property.street_width %}{{ property.street_width }} م{% else %}-{% endif %}</span>
+                        </div>
+                        <div class="text-center mt-2">
+                            <span class="block text-slate-400 text-xs mb-1">الواجهة</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.facade|default:"-" }}</span>
+                        </div>
+                        <div class="text-center mt-2">
+                            <span class="block text-slate-400 text-xs mb-1">المنطقة</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.region|default:"-" }}</span>
+                        </div>
+                        <div class="text-center mt-2">
+                            <span class="block text-slate-400 text-xs mb-1">نوع المعلن</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.advertiser_type|default:"-" }}</span>
+                        </div>
+                        <div class="text-center mt-2">
+                            <span class="block text-slate-400 text-xs mb-1">حالة العرض</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.status|default:"-" }}</span>
                         </div>
                     </div>
 

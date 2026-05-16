@@ -1,8 +1,10 @@
 import asyncio
+from playwright.async_api import async_playwright
 import json
 import random
 from urllib.parse import quote
 import httpx
+from asgiref.sync import sync_to_async
 from django.core.management.base import BaseCommand
 from django.core.files.base import ContentFile
 from listings.models import Property, PropertyImage
@@ -174,6 +176,8 @@ query FindListings($size: Int!, $from: Int!) {
         price
         beds
         rooms
+        wc
+        livings
         create_time
         published_at
         has_img
@@ -194,6 +198,11 @@ query GetListing($id: Int!) {
       uri
       content
       imgs
+      area
+      beds
+      wc
+      livings
+      extra_unit
       user {
         name
         phone
@@ -205,6 +214,7 @@ query GetListing($id: Int!) {
   }
 }
 """
+
 
 
 class Command(BaseCommand):
@@ -230,6 +240,60 @@ class Command(BaseCommand):
         cat  = self.get_category_info(item.get("category") or 0)
         city = self._city_map.get(item.get("city_id") or 0, "")
         return cat["ar"] + (f" في {city}" if city else "")
+
+    def extract_district_from_uri(self, uri: str) -> str:
+        """
+        يستخرج اسم الحي من الـ uri.
+        الفورمات: 'شارع-...-حي-النرجس-مدينة-الرياض-منطقة-...-ID'
+        """
+        if not uri or "حي-" not in uri:
+            return ""
+        try:
+            after    = uri.split("حي-", 1)[1]          # 'النرجس-مدينة-...'
+            district = after.split("-مدينة-")[0]        # 'النرجس'
+            return district.replace("-", " ").strip()
+        except Exception:
+            return ""
+
+    def extract_district_from_content(self, content: str) -> str:
+        """
+        يستخرج اسم الحي من محتوى الإعلان.
+        الفورمات: '...شارع سعود بن جلوي, حي النرجس, مدينة الرياض, ...'
+        الحي دايماً بعد أول فصلة.
+        """
+        if not content or "," not in content:
+            return ""
+        try:
+            part = content.split(",", 1)[1].strip()   # 'حي النرجس'
+            # شيل كلمة 'حي' من الأول لو موجودة
+            if part.startswith("حي "):
+                part = part[3:].strip()
+            # خد بس الجزء قبل الفصلة الجاية لو موجودة
+            part = part.split(",")[0].strip()
+            return part
+        except Exception:
+            return ""
+
+    def extract_street_from_uri(self, uri: str) -> str:
+        """
+        يستخرج اسم الشارع من الـ uri.
+        الفورمات: '...-شارع-سعود-بن-جلوي-حي-...'
+        """
+        if not uri or "شارع-" not in uri:
+            return ""
+        try:
+            after = uri.split("شارع-", 1)[1]        # 'سعود-بن-جلوي-حي-...'
+            # الشارع بينتهي عند أول كلمة معروفة
+            for sep in ["-حي-", "-مدينة-", "-منطقة-"]:
+                if sep in after:
+                    after = after.split(sep)[0]
+                    break
+            else:
+                # لو ما فيش فاصل خد أول 5 كلمات بس
+                after = "-".join(after.split("-")[:5])
+            return after.replace("-", " ").strip()
+        except Exception:
+            return ""
 
     def build_link(self, uri: str | None, ad_id) -> str:
         if uri:
@@ -259,28 +323,73 @@ class Command(BaseCommand):
         except: return str(raw)
 
     # ──────────────────────────────────────────────────
-    # حفظ الصور — تحميل وحفظ كـ ImageField
+    # حفظ الصور — Playwright (يتجاوز الـ 403)
     # ──────────────────────────────────────────────────
 
     async def _save_images(
         self,
-        client: httpx.AsyncClient,
+        pw_context,
         prop: Property,
         img_urls: list[str],
+        listing_url: str = "",
     ) -> int:
-        """يحفظ الـ URLs مباشرة بدون تحميل"""
+        """
+        يفتح صفحة الإعلان بـ Playwright ويحمّل الصور من داخلها بـ JS fetch
+        — بكده الـ browser بيبعت كل الـ cookies والـ headers الصح للـ CDN
+        """
         await PropertyImage.objects.filter(property=prop).adelete()
 
+        page = await pw_context.new_page()
         saved = 0
-        for url in img_urls[: self.MAX_IMGS]:
+        try:
+            # زيارة صفحة الإعلان لاكتساب cookies الـ CDN
             try:
-                await PropertyImage.objects.acreate(
-                    property=prop,
-                    image_url=url,
+                await page.goto(
+                    listing_url or "https://sa.aqar.fm/",
+                    wait_until="domcontentloaded",
+                    timeout=20_000,
                 )
-                saved += 1
-            except Exception as e:
-                self.stdout.write(self.style.WARNING(f"      ⚠️ {e}"))
+            except Exception:
+                pass  # نكمل حتى لو الصفحة ما اتحملتش كاملاً
+
+            for idx, url in enumerate(img_urls[: self.MAX_IMGS], start=1):
+                try:
+                    # fetch من داخل الـ browser — بيورث كل الـ cookies تلقائياً
+                    img_array = await page.evaluate("""
+                        async (url) => {
+                            try {
+                                const resp = await fetch(url);
+                                if (!resp.ok) return null;
+                                const buf = await resp.arrayBuffer();
+                                return Array.from(new Uint8Array(buf));
+                            } catch { return null; }
+                        }
+                    """, url)
+
+                    if not img_array:
+                        self.stdout.write(self.style.WARNING(
+                            f"      ⚠️ صورة {idx}: فشل"
+                        ))
+                        continue
+
+                    img_bytes = bytes(img_array)
+                    raw_name  = url.split("/")[-1].split("?")[0] or f"img_{idx}.jpg"
+                    filename  = f"{prop.external_id}_{idx}_{raw_name}"
+
+                    @sync_to_async
+                    def _persist(prop=prop, filename=filename, img_bytes=img_bytes):
+                        img_content = ContentFile(img_bytes, name=filename)
+                        obj = PropertyImage(property=prop)
+                        obj.image.save(filename, img_content, save=True)
+
+                    await _persist()
+                    saved += 1
+
+                except Exception as e:
+                    self.stdout.write(self.style.WARNING(f"      ⚠️ صورة {idx}: {e}"))
+
+        finally:
+            await page.close()
 
         return saved
 
@@ -329,6 +438,9 @@ class Command(BaseCommand):
         except Exception as e:
             self.stdout.write(self.style.WARNING(f"⚠️ فشل تحميل المدن: {e}"))
 
+    async def _load_districts(self, client: httpx.AsyncClient):
+        pass  # الحي بيتسحب من uri كل إعلان — مش محتاجين endpoint منفصل
+
     # ──────────────────────────────────────────────────
     # Entry point
     # ──────────────────────────────────────────────────
@@ -346,102 +458,128 @@ class Command(BaseCommand):
         browser_name = self._session_hdrs["user-agent"].split(")")[0].split("(")[-1][:30]
         self.stdout.write(f"🌐 Browser profile: {browser_name}...")
 
-        async with httpx.AsyncClient(
-            timeout=30.0,
-            follow_redirects=True,
-        ) as client:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            pw_context = await browser.new_context(
+                user_agent=self._session_hdrs["user-agent"],
+                extra_http_headers={"accept-language": self._session_hdrs.get("accept-language", "ar-SA,ar;q=0.9")},
+            )
+            # warmup visit لاكتساب الـ cookies
+            page = await pw_context.new_page()
+            try:
+                await page.goto("https://sa.aqar.fm/", wait_until="domcontentloaded", timeout=15_000)
+            except Exception:
+                pass
+            finally:
+                await page.close()
+            self.stdout.write("🎭 Playwright جاهز")
 
-            await self._warmup_session(client)
-            await self._load_cities(client)
-            await delay_between_pages()
+            async with httpx.AsyncClient(
+                timeout=30.0,
+                follow_redirects=True,
+            ) as client:
 
-            while True:
-                if self.MAX_ADS and (total_saved + total_updated) >= self.MAX_ADS:
-                    self.stdout.write("🔢 وصلنا للحد الأقصى.")
-                    break
-
-                self.stdout.write(f"📄 جلب الإعلانات (from={current_from})...")
-                page_data = await self._fetch_search_page(client, current_from)
-
-                if not page_data:
-                    self.stdout.write(self.style.ERROR("🛑 فشل الجلب، إيقاف."))
-                    break
-
-                find_result = (
-                    (page_data.get("data") or {})
-                    .get("Search", {})
-                    .get("find", {})
-                )
-                if not find_result:
-                    self.stdout.write(self.style.ERROR(
-                        f"🛑 هيكل غير متوقع: {str(page_data)[:200]}"
-                    ))
-                    break
-
-                if grand_total is None:
-                    grand_total = find_result.get("total", 0)
-                    self.stdout.write(self.style.SUCCESS(
-                        f"📊 إجمالي الإعلانات: {grand_total:,}"
-                    ))
-
-                ads_list = find_result.get("listings") or []
-                if not ads_list:
-                    self.stdout.write("✅ لا توجد إعلانات إضافية.")
-                    break
-
-                # ── المرحلة 1: حفظ البيانات الأساسية ──────────
-                new_ids: list[int] = []
-                for item in ads_list:
-                    ad_id = str(item.get("id") or "")
-                    if not ad_id:
-                        continue
-                    try:
-                        cat = self.get_category_info(item.get("category") or 0)
-                        obj, created = await Property.objects.aupdate_or_create(
-                            external_id=ad_id,
-                            defaults={
-                                "title":            self.build_title(item),
-                                "property_type":    cat["type"],
-                                "price_display":    self.format_price(item.get("price")),
-                                "area":             self.format_area(item.get("area")),
-                                "city":             self._city_map.get(item.get("city_id") or 0, ""),
-                                "district":         "",
-                                "purpose":          cat["purpose"],
-                                "link":             "",
-                                "advertiser_name":  "",
-                                "advertiser_phone": "",
-                                "description":      "",
-                                # ✅ لا نضع images هنا — هو reverse relation
-                            },
-                        )
-                        if created:
-                            total_saved += 1
-                            new_ids.append(int(ad_id))
-                            self.stdout.write(self.style.SUCCESS(
-                                f"  🆕 {obj.title} | {obj.price_display} ر.س"
-                            ))
-                        else:
-                            total_updated += 1
-
-                    except Exception as e:
-                        self.stdout.write(self.style.ERROR(f"  ❌ {ad_id}: {e}"))
-
-                # ── المرحلة 2: تفاصيل + صور للجديدة فقط ───────
-                if new_ids:
-                    self.stdout.write(
-                        f"  🔍 جلب تفاصيل {len(new_ids)} إعلان جديد..."
-                    )
-                    for ad_id in new_ids:
-                        await self._enrich_listing(client, ad_id)
-                        await delay_between_details()
-
-                # ── pagination ───────────────────────────────
-                current_from += self.PAGE_SIZE
-                if grand_total and current_from >= grand_total:
-                    self.stdout.write("✅ تم استيراد جميع الإعلانات.")
-                    break
-
+                await self._warmup_session(client)
+                await self._load_cities(client)
+                await self._load_districts(client)
                 await delay_between_pages()
+
+                while True:
+                    if self.MAX_ADS and (total_saved + total_updated) >= self.MAX_ADS:
+                        self.stdout.write("🔢 وصلنا للحد الأقصى.")
+                        break
+    
+                    self.stdout.write(f"📄 جلب الإعلانات (from={current_from})...")
+                    page_data = await self._fetch_search_page(client, current_from)
+    
+                    if not page_data:
+                        self.stdout.write(self.style.ERROR("🛑 فشل الجلب، إيقاف."))
+                        break
+    
+                    find_result = (
+                        (page_data.get("data") or {})
+                        .get("Search", {})
+                        .get("find", {})
+                    )
+                    if not find_result:
+                        self.stdout.write(self.style.ERROR(
+                            f"🛑 هيكل غير متوقع: {str(page_data)[:200]}"
+                        ))
+                        break
+    
+                    if grand_total is None:
+                        grand_total = find_result.get("total", 0)
+                        self.stdout.write(self.style.SUCCESS(
+                            f"📊 إجمالي الإعلانات: {grand_total:,}"
+                        ))
+    
+                    ads_list = find_result.get("listings") or []
+                    if not ads_list:
+                        self.stdout.write("✅ لا توجد إعلانات إضافية.")
+                        break
+    
+                    # ── المرحلة 1: حفظ البيانات الأساسية ──────────
+                    new_ids: list[int] = []
+                    for item in ads_list:
+                        ad_id = str(item.get("id") or "")
+                        if not ad_id:
+                            continue
+                        try:
+                            cat = self.get_category_info(item.get("category") or 0)
+                            obj, created = await Property.objects.aupdate_or_create(
+                                external_id=ad_id,
+                                defaults={
+                                    "title":            self.build_title(item),
+                                    "property_type":    cat["type"],
+                                    "price_display":    self.format_price(item.get("price")),
+                                    "area":             self.format_area(item.get("area")),
+                                    "rooms":            item.get("beds") or None,
+                                    "bathrooms":        item.get("wc") or None,
+                                    "livings":          item.get("livings") or None,
+                                    "city":             self._city_map.get(item.get("city_id") or 0, ""),
+                                    "district":         "",
+                                    "purpose":          cat["purpose"],
+                                    "link":             "",
+                                    "advertiser_name":  "",
+                                    "advertiser_phone": "",
+                                    "description":      "",
+                                    # ✅ لا نضع images هنا — هو reverse relation
+                                },
+                            )
+                            if created:
+                                total_saved += 1
+                                new_ids.append(int(ad_id))
+                                self.stdout.write(self.style.SUCCESS(
+                                    f"  🆕 {obj.title} | {obj.price_display} ر.س"
+                                ))
+                            else:
+                                total_updated += 1
+                                # إعلان موجود — نثريه لو ناقصه حي أو صور
+                                needs_enrich = (not obj.district) or not await PropertyImage.objects.filter(property=obj).aexists()
+                                if needs_enrich:
+                                    new_ids.append(int(ad_id))
+    
+                        except Exception as e:
+                            self.stdout.write(self.style.ERROR(f"  ❌ {ad_id}: {e}"))
+    
+                    # ── المرحلة 2: تفاصيل + صور للجديدة فقط ───────
+                    if new_ids:
+                        self.stdout.write(
+                            f"  🔍 جلب تفاصيل {len(new_ids)} إعلان جديد..."
+                        )
+                        for ad_id in new_ids:
+                            await self._enrich_listing(client, pw_context, ad_id)
+                            await delay_between_details()
+    
+                    # ── pagination ───────────────────────────────
+                    current_from += self.PAGE_SIZE
+                    if grand_total and current_from >= grand_total:
+                        self.stdout.write("✅ تم استيراد جميع الإعلانات.")
+                        break
+    
+                    await delay_between_pages()
+
+            await browser.close()
 
         self.stdout.write(self.style.SUCCESS(
             f"\n🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated}"
@@ -451,7 +589,7 @@ class Command(BaseCommand):
     # إثراء إعلان واحد (تفاصيل + صور)
     # ──────────────────────────────────────────────────
 
-    async def _enrich_listing(self, client: httpx.AsyncClient, ad_id: int):
+    async def _enrich_listing(self, client: httpx.AsyncClient, pw_context, ad_id: int):
         detail = await self._fetch_detail(client, ad_id)
         if not detail:
             return
@@ -464,8 +602,14 @@ class Command(BaseCommand):
         imgs    = listing.get("imgs") or []
         uri     = listing.get("uri") or ""
         content = listing.get("content") or ""
+        extra_unit  = listing.get("extra_unit") or []
 
         advertiser_name = (user.get("company_name") or user.get("name") or "").strip()
+        district_name   = (
+            self.extract_district_from_uri(uri)
+            or self.extract_district_from_content(content)
+        )
+        street_name     = self.extract_street_from_uri(uri)
 
         try:
             # ✅ تحديث بيانات العقار — بدون images
@@ -474,13 +618,22 @@ class Command(BaseCommand):
                 description=content,
                 advertiser_name=advertiser_name,
                 advertiser_phone=self.format_phone(user.get("phone")),
+                district=district_name,
+                street=street_name,
+                area=self.format_area(listing.get("area")),
+                features="، ".join(str(e) for e in extra_unit) if extra_unit else None,
+                rooms=listing.get("beds") or None,
+                bathrooms=listing.get("wc") or None,
+                livings=listing.get("livings") or None,
+                **({"city": listing.get("city")} if listing.get("city") else {}),
             )
 
             # ✅ تحميل وحفظ الصور عبر PropertyImage
-            img_urls = self.build_img_urls(imgs)
+            img_urls    = self.build_img_urls(imgs)
+            listing_url = self.build_link(uri, ad_id)
             if img_urls:
                 prop = await Property.objects.aget(external_id=str(ad_id))
-                saved_count = await self._save_images(client, prop, img_urls)
+                saved_count = await self._save_images(pw_context, prop, img_urls, listing_url)
                 self.stdout.write(
                     f"    📎 #{ad_id} | صور محفوظة: {saved_count}/{len(img_urls)} | "
                     f"{'✅ رابط' if uri else '⚠️ رابط مؤقت'}"

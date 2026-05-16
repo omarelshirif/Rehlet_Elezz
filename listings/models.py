@@ -43,7 +43,9 @@ class Property(models.Model):
     # المواصفات
     rooms          = models.IntegerField(null=True, blank=True, verbose_name="الغرف")
     bathrooms      = models.IntegerField(null=True, blank=True, verbose_name="الحمامات")
+    livings        = models.IntegerField(null=True, blank=True, verbose_name="الصالات")
     floor          = models.CharField(max_length=50, null=True, blank=True, verbose_name="الطابق")
+    features       = models.TextField(null=True, blank=True, verbose_name="المميزات")
 
     # التعاقد
     purpose        = models.CharField(max_length=100, null=True, blank=True, verbose_name="الغرض (بيع/إيجار)")
