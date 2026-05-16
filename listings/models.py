@@ -115,8 +115,15 @@ class PropertyRequest(models.Model):
 
 
 class PropertyImage(models.Model):
-    property = models.ForeignKey(Property, related_name='images', on_delete=models.CASCADE)
-    image    = models.ImageField(upload_to='properties/images/')
+    property  = models.ForeignKey(Property, related_name='images', on_delete=models.CASCADE)
+    image     = models.ImageField(upload_to='properties/images/', null=True, blank=True)
+    image_url = models.URLField(max_length=500, null=True, blank=True)
+
+    def get_url(self):
+        # ✅ التحقق من image.name يمنع الـ ValueError
+        if self.image and self.image.name:
+            return self.image.url
+        return self.image_url or ""
 
     def __str__(self):
         return f"صورة لـ {self.property.title}"

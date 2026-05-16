@@ -1,10 +1,10 @@
 <div class="bg-white rounded-[2rem] shadow-lg hover:shadow-2xl transition-all duration-500 border border-slate-100 overflow-hidden group flex flex-col h-full">
     
     <div class="relative h-64 overflow-hidden">
-        {% if property.images.all %}
-            <img src="{{ property.images.first.image.url }}" alt="{{ property.title }}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700">
+        {% if property.images.first.image %}
+            <img src="{{ property.images.first.image.url }}" class="w-full h-full object-cover">
         {% else %}
-            <div class="w-full h-full bg-slate-200 flex items-center justify-center text-slate-400">لا توجد صورة</div>
+            <div class="w-full h-full bg-gray-200 flex items-center justify-center text-gray-400 italic">لا توجد صور</div>
         {% endif %}
         
         <div class="absolute top-4 right-4 bg-[#0f172a]/90 backdrop-blur-md text-[#eab308] px-4 py-1.5 rounded-full text-xs font-black border border-[#eab308]/30">

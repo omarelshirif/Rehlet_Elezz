@@ -18,7 +18,7 @@
                 <div class="bg-white p-4 rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
                     <div class="relative h-[400px] md:h-[500px] rounded-[2rem] overflow-hidden group">
                         {% if property.images.all %}
-                            <img src="{{ property.images.first.image.url }}" class="w-full h-full object-cover">
+                            <img src="{{ property.images.first.get_url }}" class="w-full h-full object-cover">
                         {% else %}
                             <div class="w-full h-full bg-slate-200 flex items-center justify-center text-slate-400">لا توجد صور</div>
                         {% endif %}
@@ -31,7 +31,7 @@
                     <div class="flex gap-4 mt-4 overflow-x-auto pb-2">
                         {% for img in property.images.all %}
                             <div class="w-24 h-20 rounded-xl overflow-hidden border-2 border-transparent hover:border-[#eab308] cursor-pointer transition-all flex-shrink-0">
-                                <img src="{{ img.image.url }}" class="w-full h-full object-cover">
+                                <img src="{{ img.get_url }}" class="w-full h-full object-cover">
                             </div>
                         {% endfor %}
                     </div>

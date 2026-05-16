@@ -3,7 +3,7 @@
     <div class="bg-white rounded-[2rem] shadow-sm hover:shadow-2xl transition-all duration-500 border border-gray-100 overflow-hidden group flex flex-col h-full relative">
         
         <div class="relative h-64 overflow-hidden">
-            {% if property.images.all %}
+            {% if property.images.first.image %}
                 <img src="{{ property.images.first.image.url }}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700">
             {% else %}
                 <div class="w-full h-full bg-gray-200 flex items-center justify-center text-gray-400 italic">لا توجد صور</div>
@@ -37,7 +37,6 @@
 
         <a href="{% url 'property_detail' property.id %}" class="block w-full py-4 text-center text-sm font-bold text-gray-500 hover:bg-blue-600 hover:text-white transition-all duration-300 border-t border-gray-50">
              عرض كامل التفاصيل
-        </a>
         </a>
     </div>
     {% empty %}

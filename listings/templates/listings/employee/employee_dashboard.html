@@ -89,10 +89,10 @@
 </div>
 
 
-{# ========== بطاقات السحب من ديل أب ========== #}
-<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+{# ========== بطاقات السحب من المنصات ========== #}
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10">
  
-    {# --- سحب الإعلانات --- #}
+    {# --- ديل أب: سحب الإعلانات --- #}
     <div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
         <div class="bg-[#0f172a] px-8 py-5 flex items-center gap-4">
             <div class="bg-[#eab308]/10 p-3 rounded-2xl">
@@ -107,8 +107,6 @@
         </div>
  
         <div class="p-8 space-y-5">
-
-            {# --- معلومات آخر سحب --- #}
             <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center gap-3">
                 <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -137,7 +135,7 @@
         </div>
     </div>
  
-    {# --- سحب الطلبات --- #}
+    {# --- ديل أب: سحب الطلبات --- #}
     <div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
         <div class="bg-[#eab308] px-8 py-5 flex items-center gap-4">
             <div class="bg-[#0f172a]/10 p-3 rounded-2xl">
@@ -152,8 +150,6 @@
         </div>
  
         <div class="p-8 space-y-5">
-
-            {# --- معلومات آخر سحب --- #}
             <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center gap-3">
                 <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -168,7 +164,7 @@
                 <span id="req-last-sync" class="text-[#0f172a]">{{ last_requests_sync|default:"لم تتم بعد" }}</span>
             </div>
  
-            <button id="btn-sync-req"
+            <button id="btn-sync-requests"
                     onclick="runSync('requests')"
                     class="w-full bg-[#eab308] hover:bg-yellow-400 text-[#0f172a] font-black py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-3 group">
                 <svg id="req-icon-arrow" class="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -181,85 +177,170 @@
             </button>
         </div>
     </div>
+
+    {# --- منصة عقار: سحب الإعلانات --- #}
+    <div class="bg-white rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
+        <div class="bg-blue-900 px-8 py-5 flex items-center gap-4">
+            <div class="bg-[#eab308]/10 p-3 rounded-2xl">
+                <svg class="w-6 h-6 text-[#eab308]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+                </svg>
+            </div>
+            <div>
+                <h4 class="text-white font-black text-lg">سحب الإعلانات من عقار</h4>
+                <p class="text-slate-300 text-xs font-bold mt-0.5">مزامنة أحدث العروض العقارية تلقائياً</p>
+            </div>
+        </div>
+ 
+        <div class="p-8 space-y-5">
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-center gap-3">
+                <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <p class="text-xs font-bold text-slate-500">سيتم سحب الإعلانات وتشغيل نظام المطابقة الذكية فوراً</p>
+            </div>
+
+            <div id="aqar-status" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm font-bold text-slate-600 max-h-40 overflow-y-auto" dir="rtl"></div>
+ 
+            <div class="flex items-center justify-between text-sm font-bold text-slate-500">
+                <span>آخر مزامنة:</span>
+                <span id="aqar-last-sync" class="text-[#0f172a]">{{ last_aqar_sync|default:"لم تتم بعد" }}</span>
+            </div>
+ 
+            <button id="btn-sync-aqar"
+                    onclick="runSync('aqar')"
+                    class="w-full bg-blue-900 hover:bg-blue-800 text-[#eab308] font-black py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-3 group">
+                <svg id="aqar-icon-arrow" class="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+                <svg id="aqar-icon-spin" class="w-5 h-5 animate-spin hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span id="aqar-btn-label">سحب عروض عقار الجديدة</span>
+            </button>
+        </div>
+    </div>
  
 </div>
 {# ========== نهاية بطاقات السحب ========== #}
  
 <script>
 async function runSync(type) {
-    const isAds = type === 'ads';
-    const btn        = document.getElementById(isAds ? 'btn-sync-ads'    : 'btn-sync-req');
-    const statusBox  = document.getElementById(isAds ? 'ads-status'      : 'req-status');
-    const iconArrow  = document.getElementById(isAds ? 'ads-icon-arrow'  : 'req-icon-arrow');
-    const iconSpin   = document.getElementById(isAds ? 'ads-icon-spin'   : 'req-icon-spin');
-    const btnLabel   = document.getElementById(isAds ? 'ads-btn-label'   : 'req-btn-label');
-    const lastSync   = document.getElementById(isAds ? 'ads-last-sync'   : 'req-last-sync');
+    let prefix = type;
+    if (type === 'requests') prefix = 'req';
 
-    // حالة التحميل
+    const btn        = document.getElementById(`btn-sync-${type}`);
+    const statusBox  = document.getElementById(`${prefix}-status`);
+    const iconArrow  = document.getElementById(`text-right ${prefix}-icon-arrow` || `${prefix}-icon-arrow`);
+    const iconSpin   = document.getElementById(`${prefix}-icon-spin`);
+    const btnLabel   = document.getElementById(`${prefix}-btn-label`);
+    const lastSync   = document.getElementById(`${prefix}-last-sync`);
+
+    // تجهيز واجهة المستخدم وبدء وضع العداد
     btn.disabled = true;
     btn.classList.add('opacity-70', 'cursor-not-allowed');
-    iconArrow.classList.add('hidden');
-    iconSpin.classList.remove('hidden');
+    if(iconArrow) iconArrow.classList.add('hidden');
+    if(iconSpin) iconSpin.classList.remove('hidden');
     btnLabel.textContent = 'جاري السحب...';
+    
     statusBox.classList.remove('hidden');
-    statusBox.innerHTML  = '<span class="text-slate-400">⏳ جاري البحث عن جديد...</span>';
- 
+    statusBox.innerHTML = `
+        <div class="flex items-center gap-2 border-b border-slate-200 pb-2 mb-2 font-black text-slate-700">
+            <span>📊 إجمالي المستلم حياً:</span>
+            <span id="${prefix}-live-counter" class="bg-yellow-400 text-slate-900 px-3 py-0.5 rounded-full text-base animate-pulse">0</span>
+        </div>
+        <div id="${prefix}-log-container" class="space-y-1"></div>
+    `;
+
+    const counterEl = document.getElementById(`${prefix}-live-counter`);
+    const logContainer = document.getElementById(`${prefix}-log-container`);
+    let totalPulled = 0;
+
     try {
-        const resp = await fetch(`/employee/sync/${type}/`, {
+        const response = await fetch(`/employee/sync/${type}/`, {
             method : 'POST',
             headers: {
                 'X-CSRFToken' : getCookie('csrftoken'),
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ fetch_new_only: true }),
+            }
         });
- 
-        const data = await resp.json();
- 
-        if (data.success) {
-            statusBox.innerHTML = formatLog(data.log);
-            statusBox.scrollTop = statusBox.scrollHeight;
-            const now = new Date().toLocaleString('ar-SA', { dateStyle: 'short', timeStyle: 'short' });
-            lastSync.textContent = now;
-            btnLabel.textContent = '✅ تمت المزامنة!';
-            btn.classList.remove('opacity-70', 'cursor-not-allowed');
-            setTimeout(() => {
-                btnLabel.textContent = isAds ? 'سحب العروض الجديدة' : 'سحب الطلبات الجديدة';
-                btn.disabled = false;
-            }, 3000);
-        } else {
-            statusBox.innerHTML = `<span class="text-red-500">❌ ${data.error || 'حدث خطأ غير متوقع'}</span>`;
-            btnLabel.textContent = '❌ فشلت المزامنة';
-            btn.disabled = false;
-            btn.classList.remove('opacity-70', 'cursor-not-allowed');
+
+        if (!response.ok) throw new Error(`خطأ في السيرفر (${response.status})`);
+
+        // قراءة البيانات المستقبلة كبث حي (ReadableStream)
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop(); // الاحتفاظ بالسطر الأخير غير المكتمل في البافر
+
+            for (const line of lines) {
+                if (line.trim()) {
+                    // زيادة العداد عند مطابقة أي علامة تدل على معالجة عقار أو طلب بنجاح
+                    if (line.includes('📎') || line.includes('🆕') || line.includes('✅')) {
+                        totalPulled++;
+                        counterEl.textContent = totalPulled;
+                    }
+
+                    // طباعة السطر ملوناً داخل منطقة السجلات
+                    const row = document.createElement('div');
+                    row.innerHTML = formatLineColor(line);
+                    logContainer.appendChild(row);
+                    statusBox.scrollTop = statusBox.scrollHeight;
+                }
+            }
         }
+
+        // معالجة أي بقايا نصوص في البافر بعد انتهاء البث
+        if (buffer.trim()) {
+            if (buffer.includes('📎') || buffer.includes('🆕') || buffer.includes('✅')) {
+                totalPulled++;
+                counterEl.textContent = totalPulled;
+            }
+            const row = document.createElement('div');
+            row.innerHTML = formatLineColor(buffer);
+            logContainer.appendChild(row);
+        }
+
+        // إنهاء العملية بنجاح
+        const now = new Date().toLocaleString('ar-SA', { dateStyle: 'short', timeStyle: 'short' });
+        lastSync.textContent = now;
+        btnLabel.textContent = '✅ اكتمل السحب بنجاح!';
+        counterEl.classList.remove('animate-pulse');
+        counterEl.classList.add('bg-green-500', 'text-white');
+        
     } catch (err) {
-        statusBox.innerHTML = `<span class="text-red-500">🌐 خطأ في الاتصال: ${err.message}</span>`;
-        btnLabel.textContent = '❌ فشل الاتصال';
-        btn.disabled = false;
-        btn.classList.remove('opacity-70', 'cursor-not-allowed');
+        logContainer.innerHTML += `<div class="text-red-500 font-bold mt-2">🛑 فشل الاتصال بالبث الحى: ${err.message}</div>`;
+        btnLabel.textContent = '❌ فشلت المزامنة';
     }
- 
-    iconArrow.classList.remove('hidden');
-    iconSpin.classList.add('hidden');
+
+    // إعادة حالة الزر لطبيعتها
+    btn.classList.remove('opacity-70', 'cursor-not-allowed');
+    setTimeout(() => {
+        if (type === 'ads') btnLabel.textContent = 'سحب العروض الجديدة';
+        else if (type === 'requests') btnLabel.textContent = 'سحب الطلبات الجديدة';
+        else btnLabel.textContent = 'سحب عروض عقار الجديدة';
+        btn.disabled = false;
+    }, 4000);
+    
+    if(iconArrow) iconArrow.classList.remove('hidden');
+    if(iconSpin) iconSpin.classList.add('hidden');
 }
- 
-function formatLog(log) {
-    if (!log) return '<span class="text-green-600">✅ اكتملت بدون سجل.</span>';
-    return log
-        .split('\n')
-        .filter(l => l.trim())
-        .map(line => {
-            if (line.includes('🆕') || line.includes('✅'))  return `<div class="text-green-600">${line}</div>`;
-            if (line.includes('🟡'))                          return `<div class="text-yellow-600">${line}</div>`;
-            if (line.includes('❌') || line.includes('🛑'))   return `<div class="text-red-500">${line}</div>`;
-            if (line.includes('⏳') || line.includes('📄'))   return `<div class="text-blue-500">${line}</div>`;
-            if (line.includes('🔁') || line.includes('⏹'))   return `<div class="text-slate-400">${line}</div>`;
-            return `<div class="text-slate-500">${line}</div>`;
-        })
-        .join('');
+
+function formatLineColor(line) {
+    if (line.includes('🆕') || line.includes('✅'))  return `<span class="text-green-600">${line}</span>`;
+    if (line.includes('🟡'))                          return `<span class="text-yellow-600">${line}</span>`;
+    if (line.includes('❌') || line.includes('🛑'))   return `<span class="text-red-500">${line}</span>`;
+    if (line.includes('⏳') || line.includes('📄'))   return `<span class="text-blue-500">${line}</span>`;
+    if (line.includes('🔁') || line.includes('⏹'))   return `<span class="text-slate-400">${line}</span>`;
+    return `<span class="text-slate-500">${line}</span>`;
 }
- 
+
 function getCookie(name) {
     const value = `; ${document.cookie}`;
     const parts = value.split(`; ${name}=`);
