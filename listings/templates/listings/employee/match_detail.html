@@ -9,11 +9,28 @@
                 <div>
                     <span class="bg-[#eab308] text-[#0f172a] px-4 py-1 rounded-full text-xs font-black uppercase mb-3 inline-block">تحليل الطلب الذكي</span>
                     <h2 class="text-3xl font-black">{{ property_request.customer.name }}</h2>
-                    <p class="text-slate-400 font-bold mt-1 tracking-wide">{{ property_request.customer.phone }}</p>
+                    
+                    <div class="mt-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+                        <label class="text-slate-300 text-sm font-bold flex items-center gap-1">
+                            📱 رقم تليفون الواتساب:
+                        </label>
+                        <div class="flex items-center" dir="ltr">
+                            <span class="bg-slate-700 border border-slate-600 text-slate-300 rounded-l-xl px-3 py-2 text-base font-bold select-none">
+                                +966
+                            </span>
+                            <input type="text" id="manual_phone" value="" maxlength="9" class="bg-slate-800 border border-l-0 border-slate-700 text-white rounded-r-xl px-4 py-2 text-base font-bold focus:outline-none focus:border-[#eab308] w-44 text-left" placeholder="5xxxxxxxx">
+                        </div>
+                    </div>
                 </div>
                 <div class="text-left">
                     <div class="text-sm text-slate-400 font-bold mb-1 uppercase tracking-widest">تاريخ الطلب</div>
                     <div class="text-lg font-black text-[#eab308]">{{ property_request.created_at|date:"Y-m-d" }}</div>
+                    
+                    <div class="mt-3">
+                        <a href="{{ property_request.link }}" target="_blank" class="text-xs bg-white/10 hover:bg-white/20 text-amber-400 px-4 py-2 rounded-xl font-black inline-flex items-center gap-1 transition-all">
+                            🔗 رابط الإعلان الأصلي للطلب
+                        </a>
+                    </div>
                 </div>
             </div>
             
@@ -65,6 +82,12 @@
                         <div>
                             <h4 class="text-2xl font-black text-[#0f172a] group-hover:text-[#eab308] transition-colors">{{ match.property.title }}</h4>
                             <div class="text-sm text-slate-400 font-bold mt-1">كود العرض: {{ match.property.id }}</div>
+                            
+                            <div class="mt-2">
+                                <a href="{{ match.property.link }}" target="_blank" class="text-xs text-amber-600 hover:text-amber-700 font-black inline-flex items-center gap-1 bg-amber-50/50 hover:bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-100 transition-all">
+                                    🔗 رابط الإعلان الأصلي للعرض
+                                </a>
+                            </div>
                         </div>
                     </div>
 
@@ -124,9 +147,18 @@
         }
 
         const customerName = "{{ property_request.customer.name }}";
-        const customerPhone = "{{ property_request.customer.phone }}";
         
-        let message = `أهلاً أستاذ ${customerName}، معك رحلة العز العقارية.\n\nبناءً على طلبك لـ (${"{{ property_request.property_type }}"}) في (${"{{ property_request.district }}"})، قمنا باختيار أفضل العروض المتوفرة لدينا حالياً:\n\n`;
+        // جلب الـ 9 أرقام المدخلة وربطها تلقائياً بكود الدولة الثابت 966 لإرسالها للواتساب
+        let inputPhone = document.getElementById('manual_phone').value.trim();
+        
+        if (!inputPhone || inputPhone.length < 9) {
+            alert('من فضلك تأكد من إدخال رقم هاتف صحيح مكون من 9 أرقام');
+            return;
+        }
+        
+        let finalPhone = "966" + inputPhone;
+        
+        let message = `أهلاً أستاذ ${customerName}، معك رحلة العز العقارية.\n\nبناءً على طلبك لـ ("{{ property_request.property_type }}") في ("{{ property_request.district }}")، قمنا باختيار أفضل العروض المتوفرة لدينا حالياً:\n\n`;
         
         selected.forEach((item, index) => {
             message += `${index + 1}. 📍 ${item.title}\n💰 السعر: ${item.price}\n------------------\n`;
@@ -134,7 +166,7 @@
         
         message += `\nهل ترغب في تحديد موعد لمعاينة هذه العقارات؟`;
 
-        const whatsappUrl = `https://wa.me/${customerPhone}?text=${encodeURIComponent(message)}`;
+        const whatsappUrl = `https://wa.me/${finalPhone}?text=${encodeURIComponent(message)}`;
         window.open(whatsappUrl, '_blank');
     });
 </script>

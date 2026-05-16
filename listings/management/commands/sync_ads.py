@@ -69,7 +69,8 @@ async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
 class Command(BaseCommand):
     help = 'مزامنة العروض من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk&EIO"
+    # التوكن الصحيح والمحدث بدون أي زيادات ضارة
+    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk"
 
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
 
@@ -107,7 +108,7 @@ class Command(BaseCommand):
     async def fetch_and_sync_ads(self):
         total_saved   = 0
         total_updated = 0
-        current_page  = 1
+        current_page  = 1  # العودة لنظام تتبع الصفحة الفردي المتوافق مع رابط الإعلانات
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             while True:
@@ -167,6 +168,7 @@ class Command(BaseCommand):
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في العرض {ad_id}: {e}"))
 
+                # التحقق من وجود صفحة تالية بناءً على الرد الفعلي لإعلانات السيرفر
                 if not data.get("hasNextPage"):
                     self.stdout.write("✅ وصلنا لآخر صفحة.")
                     break
@@ -180,7 +182,12 @@ class Command(BaseCommand):
 
     async def safe_fetch(self, client, page, retry=0):
         url     = "https://api.dealapp.sa/production/ad"
-        params  = {"limit": 10, "page": page}
+        
+        # المعاملات الرسمية والمسموحة فقط من قِبل سيرفر الإعلانات لتفادي خطأ 400
+        params  = {
+            "limit": 10,
+            "page":  page
+        }
         headers = get_random_headers(self.TOKEN)
 
         await asyncio.sleep(random.uniform(1.5, 3.5))
@@ -209,9 +216,9 @@ class Command(BaseCommand):
                 await asyncio.sleep(wait_time)
                 return await self.safe_fetch(client, page, retry + 1)
 
-            if resp.status_code == 403:
+            if resp.status_code in [401, 403]:
                 self.stdout.write(self.style.ERROR(
-                    "🔒 403 Forbidden — التوكن انتهت صلاحيته، جدّد الـ Bearer Token."
+                    f"🔒 Error {resp.status_code} — التوكن انتهت صلاحيته أو غير صحيح، جدّد الـ Bearer Token."
                 ))
                 return None
 
