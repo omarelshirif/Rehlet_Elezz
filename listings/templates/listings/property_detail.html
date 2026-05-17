@@ -18,7 +18,7 @@
                 <div class="bg-white p-4 rounded-[2.5rem] shadow-xl border border-slate-100 overflow-hidden">
                     <div class="relative h-[400px] md:h-[500px] rounded-[2rem] overflow-hidden group">
                         {% if property.images.all %}
-                            <img src="{{ property.images.first.get_url }}" class="w-full h-full object-cover">
+                            <img src="{{ property.images.all.0.get_url }}" class="w-full h-full object-cover">
                         {% else %}
                             <div class="w-full h-full bg-slate-200 flex items-center justify-center text-slate-400">لا توجد صور</div>
                         {% endif %}
@@ -48,7 +48,7 @@
                         </div>
                         <div class="text-left">
                             <span class="block text-slate-400 text-sm font-bold mb-1">السعر المطلوب</span>
-                            <span class="text-3xl font-black text-[#0f172a]">{{ property.price }} <small class="text-sm font-bold text-[#eab308]">ريال</small></span>
+                            <span class="text-3xl font-black text-[#0f172a]">{{ property.price_display }} <small class="text-sm font-bold text-[#eab308]">ريال</small></span>
                         </div>
                     </div>
 
@@ -59,7 +59,7 @@
                         </div>
                         <div class="text-center">
                             <span class="block text-slate-400 text-xs mb-1">غرف النوم</span>
-                            <span class="text-xl font-black text-[#0f172a]">{{ property.bedrooms }}</span>
+                            <span class="text-xl font-black text-[#0f172a]">{{ property.rooms }}</span>
                         </div>
                         <div class="text-center">
                             <span class="block text-slate-400 text-xs mb-1">دورات المياه</span>

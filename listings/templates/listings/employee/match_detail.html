@@ -34,7 +34,7 @@
                 </div>
             </div>
             
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-8 border-t border-white/10 pt-8">
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-8 border-t border-white/10 pt-8">
                 <div>
                     <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">نوع العقار</span>
                     <span class="text-lg font-bold">{{ property_request.property_type }}</span>
@@ -48,8 +48,20 @@
                     <span class="text-lg font-bold">{{ property_request.city }} - {{ property_request.district }}</span>
                 </div>
                 <div>
+                    <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">المساحة</span>
+                    <span class="text-lg font-bold">{{ property_request.area|default:"—" }}</span>
+                </div>
+                <div>
                     <span class="block text-slate-500 text-xs font-black mb-1 uppercase tracking-tighter">الميزانية</span>
-                    <span class="text-xl font-black text-[#eab308]">{{ property_request.max_price|floatformat:0 }} ريال</span>
+                    <span class="text-xl font-black text-[#eab308]">
+                        {% if property_request.price_display %}
+                            {{ property_request.price_display }}
+                        {% elif property_request.max_price %}
+                            {{ property_request.max_price|floatformat:0 }} ريال
+                        {% else %}
+                            سعر السوق
+                        {% endif %}
+                    </span>
                 </div>
             </div>
         </div>

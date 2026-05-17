@@ -45,35 +45,43 @@
                                 </a>
                             </div>
                             <div class="text-sm text-slate-500 font-bold">
-                                المساحة: {{ prop.area }} م²
+                                المساحة: {{ prop.area|default:"0" }} م²
                             </div>
                         </td>
 
                         <td class="px-8 py-7">
                             <div class="inline-block px-5 py-2 bg-slate-100 text-[#0f172a] rounded-xl text-sm font-black border border-slate-200">
-                                {{ prop.purpose }}  {{ prop.property_category }} - {{ prop.property_type }}
+                                {% if prop.purpose %}{{ prop.purpose }}{% endif %}
+                                {% if prop.property_category %} {{ prop.property_category }}{% endif %}
+                                {% if prop.property_type %} - {{ prop.property_type }}{% endif %}
+                                {% if not prop.purpose and not prop.property_category and not prop.property_type %}-{% endif %}
                             </div>
                         </td>
 
+                        <!-- قسم الموقع المعدل ليعرض المدينة والحي فقط وبحجم خط واضح -->
                         <td class="px-8 py-7">
-                            <div class="text-lg font-bold text-[#0f172a]">{{ prop.region }}</div>
-                            <div class="text-sm text-slate-400 font-bold mt-1">{{ prop.city }} - {{ prop.district }}</div>
+                            <div class="text-lg font-bold text-[#0f172a]">
+                                {% if prop.city %}{{ prop.city }}{% endif %}
+                                {% if prop.city and prop.district %} - {% endif %}
+                                {% if prop.district %}{{ prop.district }}{% endif %}
+                                {% if not prop.city and not prop.district %}-{% endif %}
+                            </div>
                         </td>
 
                         <td class="px-8 py-7 text-center">
                             <div class="text-xl font-black text-[#0f172a]">
-                                {{ prop.price|floatformat:0 }}
+                                {{ prop.price_display|default:"0" }}
                                 <span class="text-[12px] text-[#eab308] mr-1 uppercase">ريال</span>
                             </div>
                         </td>
 
                         <td class="px-8 py-7">
-                            <div class="flex justify-center gap-4">
-                                <a href="#" class="p-4 bg-amber-50 text-amber-600 rounded-2xl hover:bg-amber-500 hover:text-white transition-all shadow-md border border-amber-100" title="تعديل العقار">
-                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                                </a>
-                                <a href="{% url 'property_detail' prop.id %}" class="p-4 bg-slate-50 text-[#0f172a] rounded-2xl hover:bg-[#0f172a] hover:text-white transition-all shadow-md border border-slate-200" title="معاينة">
-                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                            <div class="flex justify-center">
+                                <a href="{% url 'property_detail' prop.id %}" class="flex items-center gap-2 px-5 py-2.5 bg-slate-50 text-[#0f172a] rounded-xl hover:bg-[#0f172a] hover:text-white transition-all shadow-sm border border-slate-200 font-bold" title="تعديل العرض">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                                    </svg>
+                                    <span>تعديل العرض</span>
                                 </a>
                             </div>
                         </td>

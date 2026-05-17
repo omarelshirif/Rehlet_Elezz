@@ -1,8 +1,8 @@
 <div class="bg-white rounded-[2rem] shadow-lg hover:shadow-2xl transition-all duration-500 border border-slate-100 overflow-hidden group flex flex-col h-full">
     
     <div class="relative h-64 overflow-hidden">
-        {% if property.images.first.image %}
-            <img src="{{ property.images.first.image.url }}" class="w-full h-full object-cover">
+        {% if property.images.all %}
+            <img src="{{ property.images.all.0.get_url }}" class="w-full h-full object-cover">
         {% else %}
             <div class="w-full h-full bg-gray-200 flex items-center justify-center text-gray-400 italic">لا توجد صور</div>
         {% endif %}
@@ -12,7 +12,7 @@
         </div>
 
         <div class="absolute bottom-4 left-4 bg-[#eab308] text-[#0f172a] px-5 py-2 rounded-2xl font-black shadow-lg flex items-center gap-1">
-            <span class="text-lg">{{ property.price }}</span>
+            <span class="text-lg">{{ property.price_display }}</span>
             <span class="text-xs">ريال</span>
         </div>
     </div>
@@ -34,7 +34,7 @@
         
         <div class="flex items-center gap-4 mb-8 text-slate-600">
             <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">
-                <span class="text-sm font-bold">{{ property.bedrooms }}</span>
+                <span class="text-sm font-bold">{{ property.rooms|default:"0" }}</span>
                 <span class="text-xs">غرف</span>
             </div>
             <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">

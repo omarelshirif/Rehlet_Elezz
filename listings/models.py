@@ -59,6 +59,14 @@ class Property(models.Model):
     agent_phone    = models.CharField(max_length=20, null=True, blank=True)
     final_customer = models.ForeignKey('Customer', on_delete=models.SET_NULL, null=True, blank=True, related_name='purchased_properties', verbose_name="المشتري النهائي")
 
+    age               = models.CharField(max_length=50, null=True, blank=True, verbose_name="عمر العقار")
+    property_category = models.CharField(max_length=100, null=True, blank=True, verbose_name="تصنيف العقار")
+    street_width      = models.IntegerField(null=True, blank=True, verbose_name="عرض الشارع")
+    facade            = models.CharField(max_length=100, null=True, blank=True, verbose_name="الواجهة")
+    region            = models.CharField(max_length=100, null=True, blank=True, verbose_name="المنطقة")
+    advertiser_type   = models.CharField(max_length=100, null=True, blank=True, verbose_name="نوع المعلن")
+    status            = models.CharField(max_length=50, null=True, blank=True, verbose_name="حالة العرض")
+
     advertiser_name  = models.CharField(max_length=255, null=True, blank=True)
     advertiser_phone = models.CharField(max_length=50, null=True, blank=True)
 

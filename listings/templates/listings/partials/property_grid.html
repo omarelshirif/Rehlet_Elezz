@@ -3,12 +3,12 @@
         <div class="bg-white rounded-3xl shadow-sm hover:shadow-xl transition-all duration-300 border border-gray-100 overflow-hidden flex flex-col h-full">
             <div class="relative h-56 overflow-hidden">
                 {% if property.images.all %}
-                    <img src="{{ property.images.first.image.url }}" class="w-full h-full object-cover">
+                    <img src="{{ property.images.all.0.get_url }}" class="w-full h-full object-cover">
                 {% endif %}
             </div>
             <div class="p-5 flex-grow">
                 <h3 class="text-lg font-bold text-gray-800">{{ property.title }}</h3>
-                <p class="text-blue-600 font-black text-xl mt-4">{{ property.price|floatformat:0 }} ريال</p>
+                <p class="text-blue-600 font-black text-xl mt-4">{{ property.price_display }} ريال</p>
             </div>
         </div>
     {% empty %}
