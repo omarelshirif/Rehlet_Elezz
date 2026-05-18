@@ -27,7 +27,8 @@
             <table class="w-full text-right border-collapse">
                 <thead class="bg-[#0f172a] text-[#eab308] text-base font-black">
                     <tr>
-                        <th class="px-8 py-7 w-1/4">العقار</th> 
+                        <th class="px-8 py-7 w-16">الصورة</th>
+                        <th class="px-8 py-7">العقار</th> 
                         <th class="px-8 py-7">النوع</th>
                         <th class="px-8 py-7">الموقع</th>
                         <th class="px-8 py-7 text-center">السعر المطلوب</th>
@@ -37,10 +38,30 @@
                 <tbody class="divide-y divide-slate-100">
                     {% for prop in properties %}
                     <tr class="hover:bg-slate-50/80 transition-colors group">
+
+                        
+                        <td class="px-4 py-5">
+                            {% with first_img=prop.images.all.0 %}
+                            {% if first_img %}
+                                <a href="{% url 'employee_property_detail' prop.id %}">
+                                    <div class="w-16 h-16 rounded-2xl overflow-hidden border-2 border-slate-200 group-hover:border-[#eab308] transition-all shadow-sm">
+                                        <img src="{{ first_img.get_url }}" class="w-full h-full object-cover">
+                                    </div>
+                                </a>
+                            {% else %}
+                                <div class="w-16 h-16 rounded-2xl bg-slate-100 border-2 border-slate-200 flex items-center justify-center">
+                                    <svg class="w-7 h-7 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 16M14 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                                    </svg>
+                                </div>
+                            {% endif %}
+                            {% endwith %}
+                        </td>
                         
                         <td class="px-8 py-7">
                             <div class="font-black text-[#0f172a] text-lg mb-1">
-                                <a href="{% url 'property_detail' prop.id %}" class="hover:text-amber-500 transition-colors">
+                                
+                                <a href="{% url 'employee_property_detail' prop.id %}" class="hover:text-amber-500 transition-colors">
                                     {{ prop.title|truncatechars:40 }}
                                 </a>
                             </div>
@@ -58,7 +79,6 @@
                             </div>
                         </td>
 
-                        <!-- قسم الموقع المعدل ليعرض المدينة والحي فقط وبحجم خط واضح -->
                         <td class="px-8 py-7">
                             <div class="text-lg font-bold text-[#0f172a]">
                                 {% if prop.city %}{{ prop.city }}{% endif %}
@@ -77,18 +97,20 @@
 
                         <td class="px-8 py-7">
                             <div class="flex justify-center">
-                                <a href="{% url 'property_detail' prop.id %}" class="flex items-center gap-2 px-5 py-2.5 bg-slate-50 text-[#0f172a] rounded-xl hover:bg-[#0f172a] hover:text-white transition-all shadow-sm border border-slate-200 font-bold" title="تعديل العرض">
+                                
+                                <a href="{% url 'employee_property_detail' prop.id %}" class="flex items-center gap-2 px-5 py-2.5 bg-slate-50 text-[#0f172a] rounded-xl hover:bg-[#0f172a] hover:text-white transition-all shadow-sm border border-slate-200 font-bold" title="عرض التفاصيل">
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
                                     </svg>
-                                    <span>تعديل العرض</span>
+                                    <span>عرض التفاصيل</span>
                                 </a>
                             </div>
                         </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="5" class="px-8 py-32 text-center">
+                        <td colspan="6" class="px-8 py-32 text-center">
                             <div class="flex flex-col items-center">
                                 <svg class="w-20 h-20 text-slate-200 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
                                 <p class="text-2xl font-bold text-slate-400">لا توجد عقارات معروضة حتى الآن</p>

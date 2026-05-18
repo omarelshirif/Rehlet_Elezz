@@ -130,6 +130,56 @@
                     <input type="text" name="age" placeholder="جديد" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-4 text-center focus:ring-2 focus:ring-[#eab308] outline-none">
                 </div>
             </div>
+
+            <!-- حقول إضافية -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-6 pt-4 border-t border-slate-100">
+                <div class="flex flex-col">
+                    <label class="text-xs font-bold text-slate-500 mb-2 text-center">الدور / الطابق</label>
+                    <input type="text" name="floor" placeholder="مثال: الأول" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-4 text-center focus:ring-2 focus:ring-[#eab308] outline-none">
+                </div>
+                <div class="flex flex-col">
+                    <label class="text-xs font-bold text-slate-500 mb-2 text-center">عرض الشارع (م)</label>
+                    <input type="number" name="street_width" placeholder="مثال: 15" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-4 text-center focus:ring-2 focus:ring-[#eab308] outline-none">
+                </div>
+                <div class="flex flex-col">
+                    <label class="text-xs font-bold text-slate-500 mb-2 text-center">الواجهة</label>
+                    <select name="facade" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-4 text-center focus:ring-2 focus:ring-[#eab308] outline-none cursor-pointer">
+                        <option value="">اختر</option>
+                        <option value="شمالية">شمالية</option>
+                        <option value="جنوبية">جنوبية</option>
+                        <option value="شرقية">شرقية</option>
+                        <option value="غربية">غربية</option>
+                        <option value="شمالية شرقية">شمالية شرقية</option>
+                        <option value="شمالية غربية">شمالية غربية</option>
+                        <option value="جنوبية شرقية">جنوبية شرقية</option>
+                        <option value="جنوبية غربية">جنوبية غربية</option>
+                    </select>
+                </div>
+                <div class="flex flex-col">
+                    <label class="text-xs font-bold text-slate-500 mb-2 text-center">حالة العرض</label>
+                    <select name="status" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-4 text-center focus:ring-2 focus:ring-[#eab308] outline-none cursor-pointer">
+                        <option value="متاح">متاح</option>
+                        <option value="محجوز">محجوز</option>
+                        <option value="مباع">مباع</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="flex flex-col">
+                    <label class="text-sm font-bold text-slate-700 mb-2">نوع المعلن</label>
+                    <select name="advertiser_type" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-6 focus:ring-2 focus:ring-[#eab308] outline-none cursor-pointer">
+                        <option value="">اختر</option>
+                        <option value="مكتب عقاري">مكتب عقاري</option>
+                        <option value="مالك">مالك</option>
+                        <option value="وسيط">وسيط</option>
+                    </select>
+                </div>
+                <div class="flex flex-col">
+                    <label class="text-sm font-bold text-slate-700 mb-2">رقم الترخيص / الفال</label>
+                    <input type="text" name="license_number" placeholder="مثال: 1200012345" class="bg-slate-50 border border-slate-200 rounded-2xl py-4 px-6 focus:ring-2 focus:ring-[#eab308] outline-none">
+                </div>
+            </div>
             
             <div class="flex flex-col mt-6">
                 <label class="text-sm font-bold text-slate-700 mb-2">وصف تفصيلي للعقار</label>

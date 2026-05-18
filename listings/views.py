@@ -7,6 +7,7 @@ from .models import Property, Customer, PropertyMatch, PropertyRequest, Property
 from .forms import InquiryForm, PropertyRequestForm
 from .forms import CustomRegistrationForm 
 from django.contrib.auth import login
+from django.contrib.auth.forms import AuthenticationForm
 
 
 class PropertyListView(ListView):
@@ -154,30 +155,49 @@ def employee_properties_list(request):
 
 def add_property(request):
     if request.method == 'POST':
-        # استلام البيانات من الفورم
-        title = request.POST.get('title')
-        purpose = request.POST.get('purpose')
-        property_type = request.POST.get('property_type')
-        city = request.POST.get('city')
-        district = request.POST.get('district')
-        price = request.POST.get('price')
-        area = request.POST.get('area')
-        description = request.POST.get('description')
-        
+        title          = request.POST.get('title')
+        purpose        = request.POST.get('purpose')
+        property_type  = request.POST.get('property_type')
+        property_category = request.POST.get('property_category')
+        region         = request.POST.get('region')
+        city           = request.POST.get('city')
+        district       = request.POST.get('district')
+        price          = request.POST.get('price')
+        area           = request.POST.get('area')
+        rooms          = request.POST.get('bedrooms') or None
+        bathrooms      = request.POST.get('bathrooms') or None
+        age            = request.POST.get('age')
+        description    = request.POST.get('description')
+        is_agency      = request.POST.get('is_agency_property') == 'True'
+
         new_property = Property.objects.create(
             title=title,
             purpose=purpose,
             property_type=property_type,
+            property_category=property_category,
+            region=region,
             city=city,
             district=district,
             price_display=price,
-            area=area,
+            area=area or None,
+            rooms=rooms,
+            bathrooms=bathrooms,
+            age=age,
             description=description,
-            is_agency_property=True
+            is_agency_property=is_agency,
         )
-        messages.success(request, 'تم إضافة العرض العقاري بنجاح!') # type: ignore
+
+        # ✅ حفظ الصور المرفوعة
+        images = request.FILES.getlist('images')
+        for img in images:
+            PropertyImage.objects.create(
+                property=new_property,
+                image=img,
+            )
+
+        messages.success(request, f'تم إضافة العقار بنجاح! ({len(images)} صورة مرفوعة)')
         return redirect('employee_properties_list')
-        
+
     return render(request, 'listings/employee/add_property.html')
 
 def norm_text(s):
@@ -286,43 +306,59 @@ def match_detail(request, request_id):
     }
     return render(request, 'listings/employee/match_detail.html', context)
 
+def employee_property_detail(request, pk):
+    """صفحة تفاصيل العقار الداخلية للداشبورد"""
+    property_obj = get_object_or_404(Property, pk=pk)
+    context = {
+        'property': property_obj,
+        'today': date.today(),
+    }
+    return render(request, 'listings/employee/employee_property_detail.html', context)
+
 def add_request(request):
     if request.method == 'POST':
-        name = request.POST.get('customer_name')
+        name  = request.POST.get('customer_name')
         phone = request.POST.get('customer_phone')
-        
+
         customer, created = Customer.objects.get_or_create(
             phone=phone,
             defaults={'name': name}
         )
-        
-        purpose = request.POST.get('purpose')
-        if 'بيع' in purpose:
-            purpose = 'شراء'
-        elif 'ايجار' in purpose:
-            purpose = 'ايجار'
-        property_type = request.POST.get('property_type')
-        city = request.POST.get('city')
-        district = request.POST.get('district')
-        max_price = request.POST.get('max_price')
-        
+
+        # ✅ الغرض من الفورم: "بيع" أو "إيجار"
+        purpose_raw = request.POST.get('purpose', '')
+        if 'بيع' in purpose_raw:
+            purpose      = 'شراء'
+            request_type = 'شراء'
+        else:
+            purpose      = 'إيجار'
+            request_type = 'إيجار'
+
+        property_category = request.POST.get('property_category')  # ✅ مضاف
+        property_type     = request.POST.get('property_type')
+        region            = request.POST.get('region')              # ✅ مضاف
+        city              = request.POST.get('city')
+        district          = request.POST.get('district')
+        max_price         = request.POST.get('max_price')
+
         PropertyRequest.objects.create(
             customer=customer,
+            request_type=request_type,        # ✅ مضاف
             purpose=purpose,
+            property_category=property_category,  # ✅ مضاف
             property_type=property_type,
+            region=region,                    # ✅ مضاف
             city=city,
             district=district,
-            max_price=max_price
+            max_price=max_price,
         )
-        
-        messages.success(request, 'تم تسجيل طلب العميل بنجاح! جاري البحث عن مطابقات...') # type: ignore
+
+        messages.success(request, 'تم تسجيل طلب العميل بنجاح! جاري البحث عن مطابقات...')
         return redirect('employee_requests_list')
-        
+
     return render(request, 'listings/employee/add_request.html')
 
-from django.contrib.auth import login, authenticate
-from django.shortcuts import redirect, render
-from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+
 
 def login_view(request):
     if request.method == 'POST':
