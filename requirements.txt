@@ -3,7 +3,9 @@ asgiref==3.11.1
 beautifulsoup4==4.14.3
 certifi==2026.4.22
 Django==6.0.5
+django-cors-headers==4.9.0
 djangorestframework==3.17.1
+djangorestframework-simplejwt==5.5.1
 greenlet==3.5.0
 gunicorn==26.0.0
 h11==0.16.0
@@ -17,8 +19,11 @@ packaging==26.2
 pillow==12.2.0
 playwright==1.59.0
 pyee==13.0.1
+PyJWT==2.13.0
+python-dotenv==1.2.2
 schedule==1.2.2
 soupsieve==2.8.3
 sqlparse==0.5.5
 typing_extensions==4.15.0
 tzdata==2026.2
+whitenoise==6.12.0

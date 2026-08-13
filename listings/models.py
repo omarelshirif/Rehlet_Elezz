@@ -172,6 +172,9 @@ class PropertyMatch(models.Model):
         return f"تطابق: {self.property.title} لـ {self.request.customer.name}"
 
     def generate_whatsapp_link(self):
+        from django.conf import settings
+
+        property_url = f"{settings.FRONTEND_URL}/properties/{self.property.pk}"
         message = (
             f"أهلاً أستاذ {self.request.customer.name}،\n"
             f"بناءً على طلبك لـ ({self.request.property_type}) في {self.request.city}، "
@@ -180,7 +183,7 @@ class PropertyMatch(models.Model):
             f"💰 السعر: {self.property.price_display or 'غير محدد'} ر.س\n"  # ✅ حذفنا :,
             f"📏 المساحة: {self.property.area or 'غير محدد'} م²\n\n"
             f"يمكنك معاينة كافة التفاصيل والصور من هنا:\n"
-            f"http://127.0.0.1:8000/properties/{self.property.pk}/\n\n"
+            f"{property_url}\n\n"
             f"هل ترغب في تحديد موعد للمعاينة؟"
         )
 
