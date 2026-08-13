@@ -3,9 +3,9 @@
 import { useRef, useState } from "react";
 
 const TASKS = [
-  { type: "ads", label: "مزامنة الإعلانات" },
-  { type: "requests", label: "مزامنة الطلبات" },
-  { type: "aqar", label: "مزامنة عقار" },
+  { type: "ads", label: "سحب الإعلانات من ديل أب", hint: "DealApp" },
+  { type: "requests", label: "سحب الطلبات من ديل أب", hint: "DealApp" },
+  { type: "aqar", label: "سحب الإعلانات من عقار", hint: "Aqar" },
 ] as const;
 
 export default function SyncPage() {
@@ -84,7 +84,10 @@ export default function SyncPage() {
                 : "bg-navy text-white hover:bg-slate-800"
             } disabled:opacity-50 disabled:cursor-not-allowed`}
           >
-            {running === task.type ? "جارِ التشغيل..." : task.label}
+            <span className="flex flex-col items-center leading-tight">
+              <span>{running === task.type ? "جارِ السحب..." : task.label}</span>
+              <span className="text-xs font-bold opacity-60">{task.hint}</span>
+            </span>
           </button>
         ))}
       </div>
