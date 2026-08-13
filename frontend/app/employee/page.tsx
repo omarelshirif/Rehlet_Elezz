@@ -1,5 +1,6 @@
 import { employeeFetch } from "@/lib/api-server";
 import type { DashboardStats } from "@/lib/types";
+import SyncPanel from "@/components/SyncPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,8 @@ export default async function EmployeeDashboardPage() {
           </div>
         ))}
       </div>
+
+      <SyncPanel />
     </div>
   );
 }
