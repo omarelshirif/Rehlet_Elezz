@@ -4,12 +4,18 @@ import random
 from urllib.parse import quote
 import httpx
 from asgiref.sync import sync_to_async
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
-from listings.models import Property
+from listings.models import Property, PropertyImage
+
+# صور Aqar.fm تتوفر كأسماء ملفات فقط عبر GraphQL (حقل imgs) وليست روابط كاملة —
+# النمط الفعلي لِـ CDN اتأكد منه بمعاينة صفحة إعلان حقيقية على الموقع
+AQAR_IMAGE_BASE_URL = "https://images.aqar.fm/webp/750x0/props/"
+AQAR_MAX_IMAGES_PER_LISTING = 20
 
 
 # ======================================================
-# Aqar.fm — مزامنة الإعلانات العقارية (بيانات نصية فقط)
+# Aqar.fm — مزامنة الإعلانات العقارية (بيانات نصية وصور)
 # ======================================================
 
 LISTING_BASE_URL = "https://sa.aqar.fm/" + quote("عقارات", safe="") + "/"
@@ -166,6 +172,7 @@ query GetListing($id: Int!) {
       wc
       livings
       extra_unit
+      imgs
       user {
         name
         phone
@@ -180,7 +187,7 @@ query GetListing($id: Int!) {
 
 
 class Command(BaseCommand):
-    help = "مزامنة الإعلانات النصية من Aqar.fm فقط دون الصور"
+    help = "مزامنة الإعلانات من Aqar.fm (بيانات نصية وصور)"
 
     PAGE_SIZE = 20
     MAX_ADS   = None   # None = جلب كل شيء
@@ -399,7 +406,7 @@ class Command(BaseCommand):
                             ))
                         else:
                             total_updated += 1
-                            if not obj.district:
+                            if not obj.district or not await obj.images.aexists():
                                 new_ids.append(int(ad_id))
 
                     except Exception as e:
@@ -475,6 +482,41 @@ class Command(BaseCommand):
 
         except Exception as e:
             self.stdout.write(self.style.ERROR(f"    ❌ {ad_id}: {e}"))
+            return
+
+        await self._sync_listing_images(client, ad_id, listing.get("imgs") or [])
+
+    async def _sync_listing_images(self, client: httpx.AsyncClient, ad_id: int, filenames: list):
+        if not filenames:
+            return
+
+        try:
+            prop = await Property.objects.aget(external_id=str(ad_id))
+        except Property.DoesNotExist:
+            return
+
+        if await prop.images.aexists():
+            return  # عنده صور مربوطة بالفعل من مزامنة سابقة، متكررش التحميل
+
+        # images.aqar.fm يرفض الطلبات بدون User-Agent/Referer شبيهين بالمتصفح بخطأ 403
+        img_headers = {
+            "user-agent": self._session_hdrs.get("user-agent") or "Mozilla/5.0",
+            "referer":    "https://sa.aqar.fm/",
+            "accept":     "image/webp,image/*,*/*;q=0.8",
+        }
+
+        for filename in filenames[:AQAR_MAX_IMAGES_PER_LISTING]:
+            img_url = AQAR_IMAGE_BASE_URL + filename
+            try:
+                img_res = await client.get(img_url, headers=img_headers, timeout=10.0)
+                content_type = img_res.headers.get("content-type", "")
+                if img_res.status_code == 200 and content_type.startswith("image/"):
+                    await PropertyImage.objects.acreate(
+                        property=prop,
+                        image=ContentFile(img_res.content, name=filename),
+                    )
+            except Exception:
+                pass  # تجاوز أخطاء الصور الفردية لمواصلة عمل السكريبت بسلام
 
     # ──────────────────────────────────────────────────
     # HTTP layer
