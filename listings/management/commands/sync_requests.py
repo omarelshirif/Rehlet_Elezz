@@ -63,7 +63,7 @@ async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
 class Command(BaseCommand):
     help = 'مزامنة الطلبات من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA0ZDIzNTBmZTc1M2EyNWU1YWQyMmEiLCJyb2xlIjoiR1VFU1QiLCJzdGF0dXMiOiJERUFDVElWQVRFRCIsImlhdCI6MTc3ODcwMDg1M30.XrZykAclTX1G1gF9pyYhw-KKGpZ8gyV0VKKG3hMAJnU"
+    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk"
 
     PURPOSE_MAP = {"BUY": "للبيع", "RENT": "للإيجار"}
 
