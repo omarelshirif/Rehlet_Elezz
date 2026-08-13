@@ -286,10 +286,16 @@ class Command(BaseCommand):
     
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
 
-    def handle(self, *args, **options):
-        asyncio.run(self.fetch_and_sync_ads())
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--limit", type=int, default=None,
+            help="أقصى عدد إعلانات يتم سحبها (افتراضيًا بدون حد أقصى)",
+        )
 
-    async def fetch_and_sync_ads(self):
+    def handle(self, *args, **options):
+        asyncio.run(self.fetch_and_sync_ads(limit=options.get("limit")))
+
+    async def fetch_and_sync_ads(self, limit=None):
         list_url = "https://api.dealapp.sa/production/ad"
         details_base_url = "https://api.dealapp.sa/production/ad"
         
@@ -303,8 +309,12 @@ class Command(BaseCommand):
         ads_counter = 0
         current_page = 1
         total_pages = 100  # سقف المزامنة للوصول لـ 1000 طلب (10 إعلانات لكل صفحة)
+        limit_reached = False
 
-        self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات العميقة لـ {total_pages * 10} طلب بنظام الـ Delay الذكي..."))
+        if limit is not None:
+            self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات (حد أقصى: {limit} إعلان)..."))
+        else:
+            self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات العميقة لـ {total_pages * 10} طلب بنظام الـ Delay الذكي..."))
 
         # تفعيل دعم الـ HTTP/2 والـ التوجيه التلقائي مع تجاهل فحص الـ SSL لحماية الاتصال من التوقف
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, verify=False, http2=True) as client:
@@ -437,10 +447,18 @@ class Command(BaseCommand):
                                         pass # تجاوز أخطاء الصور الفردية لمواصلة عمل السكريبت بسلام
 
                                 # ⏳ 5. نظام التأخير العشوائي المصغر بعد كل بلوك لإخفاء نشاط البوت
+                                if limit is not None and (total_saved + total_updated) >= limit:
+                                    self.stdout.write(self.style.SUCCESS(f"🎯 وصلنا للحد الأقصى المطلوب ({limit})."))
+                                    limit_reached = True
+                                    break
+
                                 await asyncio.sleep(random.uniform(1.5, 3.5))
 
                         except Exception as e:
                             self.stdout.write(self.style.ERROR(f"   ❌ خطأ داخل البلوك {ad_id}: {e}"))
+
+                    if limit_reached:
+                        break
 
                     # الانتقال التلقائي للصفحة التالية
                     current_page += 1

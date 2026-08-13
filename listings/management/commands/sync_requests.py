@@ -67,14 +67,21 @@ class Command(BaseCommand):
 
     PURPOSE_MAP = {"BUY": "للبيع", "RENT": "للإيجار"}
 
-    def handle(self, *args, **options):
-        asyncio.run(self.fetch_and_sync())
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--limit", type=int, default=None,
+            help="أقصى عدد طلبات يتم سحبها (افتراضيًا بدون حد أقصى)",
+        )
 
-    async def fetch_and_sync(self):
+    def handle(self, *args, **options):
+        asyncio.run(self.fetch_and_sync(limit=options.get("limit")))
+
+    async def fetch_and_sync(self, limit=None):
         total_saved   = 0
         total_updated = 0
         normal_page   = 1
         serious_page  = 1
+        limit_reached = False
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             while True:
@@ -187,8 +194,16 @@ class Command(BaseCommand):
                             total_updated += 1
                             self.stdout.write(self.style.WARNING(f"🟡 [تحديث] {request_title}"))
 
+                        if limit is not None and (total_saved + total_updated) >= limit:
+                            self.stdout.write(self.style.SUCCESS(f"🎯 وصلنا للحد الأقصى المطلوب ({limit})."))
+                            limit_reached = True
+                            break
+
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في الطلب {ad_id}: {e}"))
+
+                if limit_reached:
+                    break
 
                 if not data.get("hasNextNormalPage"):
                     self.stdout.write("✅ وصلنا لآخر صفحة.")

@@ -314,7 +314,15 @@ class Command(BaseCommand):
     # Entry point
     # ──────────────────────────────────────────────────
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--limit", type=int, default=None,
+            help="أقصى عدد إعلانات يتم سحبها (افتراضيًا بدون حد أقصى)",
+        )
+
     def handle(self, *args, **options):
+        if options.get("limit") is not None:
+            self.MAX_ADS = options["limit"]
         asyncio.run(self.fetch_and_sync_ads())
 
     async def fetch_and_sync_ads(self):
@@ -411,6 +419,10 @@ class Command(BaseCommand):
 
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"  ❌ {ad_id}: {e}"))
+
+                    if self.MAX_ADS and (total_saved + total_updated) >= self.MAX_ADS:
+                        self.stdout.write("🔢 وصلنا للحد الأقصى المطلوب.")
+                        break
 
                 # ── المرحلة 2: إثراء تفاصيل الإعلان نصياً ───────
                 if new_ids:
