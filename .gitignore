@@ -6,3 +6,11 @@ staticfiles/
 frontend/node_modules/
 frontend/.next/
 frontend/.env*.local
+.background_sync.lock
+db.sqlite3
+db.sqlite3-wal
+db.sqlite3-shm
+
+# Downloaded listing images: runtime data, kept on this PC only
+media/
+dealapp_images/
