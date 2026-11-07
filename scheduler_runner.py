@@ -1,29 +1,19 @@
-import schedule
-import time
-import subprocess
+"""Runs the hourly sync and matching as a separate process, for deployments where
+the web server shouldn't run them (set BACKGROUND_SYNC_ENABLED=False there).
+Otherwise the web server starts the same scheduler by itself, and a shared lock
+keeps the two from running at once."""
+import os
 import sys
 
-def run_command(task_name):
-    print(f"⏰ الحالية: {time.strftime('%Y-%m-%d %H:%M:%S')} - جاري تشغيل {task_name}")
-    # تشغيل أمر الدجانغو من خلال subprocess
-    subprocess.run([sys.executable, "manage.py", "orchestrate_all", "--task", task_name])
+import django
 
-# --- برمجة المواعيد (Schedule) ---
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "Rehlet_Elezz.settings")
+django.setup()
 
-# 1. تحديث العروض والطلبات كل ساعتين
-schedule.every(2).hours.do(run_command, task_name="ads")
-schedule.every(2).hours.do(run_command, task_name="requests")
+from listings.background import acquire_lock, run_forever  # noqa: E402
 
-# 2. استخراج البيانات التفصيلية (التي تفتح المتصفح) مرة كل 6 ساعات لتجنب الحظر
-schedule.every(6).hours.do(run_command, task_name="data")
+if not acquire_lock():
+    sys.exit("The background scheduler is already running.")
 
-# 3. تشغيل محرك المطابقة والإشعارات كل ساعة
-schedule.every().hour.do(run_command, task_name="matcher")
-
-# 4. دورة كاملة وشاملة في الساعة 3 فجراً يومياً
-schedule.every().day.at("03:00").do(run_command, task_name="all")
-
-print("⚙️ محرك المواعيد يعمل الآن... لا تغلق هذه النافذة.")
-while True:
-    schedule.run_pending()
-    time.sleep(60) # فحص كل دقيقة
+print("Background sync is running. Keep this window open.")
+run_forever()

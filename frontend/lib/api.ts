@@ -58,3 +58,10 @@ export function apiPost<T>(path: string, body: unknown): Promise<T> {
 }
 
 export { API_BASE_URL };
+
+/** DRF reports errors per field, e.g. {customer_phone: ["..."]}: returns the first one. */
+export function firstFieldError(data: unknown): string | null {
+  if (typeof data !== "object" || data === null) return null;
+  const value = Object.values(data)[0];
+  return Array.isArray(value) && typeof value[0] === "string" ? value[0] : null;
+}

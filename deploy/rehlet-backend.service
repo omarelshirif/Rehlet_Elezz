@@ -1,0 +1,17 @@
+[Unit]
+Description=Rehlet Elezz backend (Django, hourly sync, matching)
+After=network.target postgresql.service redis-server.service
+
+[Service]
+User=rehlet
+WorkingDirectory=/opt/rehlet/app
+EnvironmentFile=/opt/rehlet/app/.env
+# Threads because the sync panel holds a request open for as long as a sync runs.
+# The hourly sync starts inside one process only: a lock file keeps the others out of it.
+ExecStart=/opt/rehlet/app/venv/bin/gunicorn Rehlet_Elezz.wsgi:application \
+    --bind 127.0.0.1:8000 --workers 2 --worker-class gthread --threads 8 --timeout 0
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

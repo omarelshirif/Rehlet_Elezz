@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { hasSessionCookies } from "@/lib/api-server";
+import { hasSessionCookies, isStoredStaff } from "@/lib/api-server";
 import EmployeeNav from "@/components/EmployeeNav";
 
 export default async function EmployeeLayout({
@@ -11,11 +11,14 @@ export default async function EmployeeLayout({
   if (!loggedIn) {
     redirect("/login");
   }
+  if (!(await isStoredStaff())) {
+    redirect("/");
+  }
 
   return (
-    <>
+    <div className="flex-1 flex flex-col lg:flex-row min-w-0">
       <EmployeeNav />
-      <main className="flex-1 bg-slate-50">{children}</main>
-    </>
+      <main className="flex-1 min-w-0">{children}</main>
+    </div>
   );
 }

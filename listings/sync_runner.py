@@ -1,0 +1,103 @@
+"""Runs the sync commands for both the employee panel and the background scheduler."""
+import logging
+from datetime import datetime, timedelta, timezone as dt_timezone
+
+from django.core.management import call_command
+from django.db import connection
+from django.db.models import Q
+from django.utils import timezone
+
+from .models import SyncState
+
+logger = logging.getLogger(__name__)
+
+TASK_COMMANDS = {
+    "ads": "sync_ads",
+    "requests": "sync_requests",
+    "aqar": "sync_ads_aqar",
+}
+
+# These run in the background only, so they have no button in the panel.
+ALL_COMMANDS = {**TASK_COMMANDS, "check_listings": "check_listings", "backup_data": "backup_data"}
+
+LOOKBACK = timedelta(days=30)
+# Re-read a little before the last checkpoint so nothing published mid-run is missed.
+OVERLAP = timedelta(hours=1)
+# A run marked "running" for this long belongs to a process that died.
+STALE_RUN = timedelta(hours=24)
+
+
+def recent_cutoff(state, now):
+    return state.checkpoint - OVERLAP if state.checkpoint else now - LOOKBACK
+
+
+def parse_api_datetime(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_timezone.utc)
+
+
+def claim_task(task):
+    """Atomically mark a task as running. False means it's already running somewhere."""
+    now = timezone.now()
+    SyncState.objects.get_or_create(task=task)
+    claimed = (
+        SyncState.objects.filter(task=task)
+        .filter(~Q(status=SyncState.RUNNING) | Q(last_started_at__lt=now - STALE_RUN))
+        .update(status=SyncState.RUNNING, last_started_at=now, last_message="")
+    )
+    return claimed == 1
+
+
+def reset_interrupted_tasks():
+    SyncState.objects.filter(status=SyncState.RUNNING).update(
+        status=SyncState.FAILED,
+        last_message="انقطع التشغيل قبل اكتماله وسيكمل في الدورة التالية",
+    )
+
+
+class _LastLineWriter:
+    """Passes output through while remembering the last line for the status panel."""
+
+    def __init__(self, inner=None):
+        self.inner = inner
+        self.last_line = ""
+
+    def write(self, data):
+        for line in str(data).splitlines():
+            if line.strip():
+                self.last_line = line.strip()
+        if self.inner is not None:
+            self.inner.write(data)
+
+    def flush(self):
+        pass
+
+
+def run_claimed_task(task, stdout=None, **options):
+    """Run a task that claim_task() already claimed, always releasing the claim."""
+    writer = _LastLineWriter(stdout)
+    try:
+        call_command(ALL_COMMANDS[task], stdout=writer, stderr=writer, **options)
+    except Exception as exc:
+        logger.exception("Sync task %s failed", task)
+        writer.write(f"❌ فشلت المهمة: {exc}\n")
+        SyncState.objects.filter(task=task).update(
+            status=SyncState.FAILED,
+            last_finished_at=timezone.now(),
+            last_message=str(exc)[:500],
+        )
+    else:
+        now = timezone.now()
+        SyncState.objects.filter(task=task).update(
+            status=SyncState.SUCCESS,
+            last_finished_at=now,
+            last_success_at=now,
+            last_message=writer.last_line[:500],
+        )
+    finally:
+        connection.close()

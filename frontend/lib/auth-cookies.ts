@@ -8,7 +8,8 @@ export interface DjangoAuthPayload {
   is_staff: boolean;
 }
 
-const isProd = process.env.NODE_ENV === "production";
+// COOKIE_SECURE=false is for running on this PC, where the site has no HTTPS.
+const isProd = process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "false";
 
 export function setAuthCookies(res: NextResponse, payload: DjangoAuthPayload) {
   const common = {

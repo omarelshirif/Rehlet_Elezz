@@ -1,7 +1,10 @@
 import Link from "next/link";
-import { hasSessionCookies, getStoredUsername } from "@/lib/api-server";
 import { cookies } from "next/headers";
+import BrandLogo from "@/components/BrandLogo";
 import LogoutButton from "@/components/LogoutButton";
+import { hasSessionCookies, getStoredUsername } from "@/lib/api-server";
+
+const LINK = "text-sm font-medium text-slate-600 hover:text-navy transition";
 
 export default async function Navbar() {
   const loggedIn = await hasSessionCookies();
@@ -10,64 +13,55 @@ export default async function Navbar() {
   const isStaff = cookieStore.get("is_staff")?.value === "true";
 
   return (
-    <nav className="bg-navy shadow-xl border-b-2 border-gold sticky top-0 z-50">
-      <div className="container mx-auto px-4 py-4 flex justify-between items-center flex-wrap gap-3">
-        <Link href="/" className="flex items-center gap-2">
-          <span className="text-2xl font-black text-white tracking-tighter">
-            رحلة العز <span className="text-gold">العقارية</span>
-          </span>
-        </Link>
+    <nav className="bg-white border-b border-line md:sticky md:top-0 z-50">
+      <div className="container mx-auto px-4 py-3 flex justify-between items-center flex-wrap gap-x-8 gap-y-3">
+        <BrandLogo />
 
-        <div className="flex items-center gap-3 md:gap-6 flex-wrap">
-          <Link href="/" className="text-white hover:text-gold font-bold transition">
-            الرئيسية
+        <div className="flex items-center gap-5 flex-wrap">
+          <Link href="/" className={LINK}>
+            العقارات
           </Link>
-          <Link
-            href="/?source=customers"
-            className="text-white hover:text-gold font-bold transition"
-          >
+          <Link href="/?source=agency" className={LINK}>
+            عقاراتنا
+          </Link>
+          <Link href="/?source=customers" className={LINK}>
             عقارات العملاء
           </Link>
           <Link
             href="/request"
-            className="bg-[#eab308] text-[#0f172a] px-6 py-2.5 rounded-xl font-black hover:bg-[#d9a706] transition-all text-center shadow-md shadow-yellow-600/10 border-b-2 border-yellow-600/20"
+            className="px-4 py-2 rounded-lg text-sm font-bold bg-gold text-navy hover:brightness-95 transition"
           >
-            قدم طلب عقاري
+            قدّم طلبك
           </Link>
 
-          <div className="flex items-center gap-4 text-white border-r border-slate-700 pr-6 mr-2">
-            {!loggedIn ? (
-              <>
-                <Link
-                  href="/login"
-                  className="px-4 py-2 bg-[#eab308] text-[#0f172a] rounded-xl font-bold text-sm"
-                >
-                  تسجيل الدخول
+          <span className="hidden md:block w-px h-6 bg-line" aria-hidden="true" />
+
+          {!loggedIn ? (
+            <div className="flex items-center gap-4">
+              <Link href="/login" className={LINK}>
+                تسجيل الدخول
+              </Link>
+              <Link
+                href="/register"
+                className="px-4 py-2 rounded-lg text-sm font-medium border border-line text-navy hover:bg-slate-50 transition"
+              >
+                إنشاء حساب
+              </Link>
+            </div>
+          ) : (
+            <div className="flex items-center gap-4 flex-wrap">
+              <span className="text-sm text-slate-500">{username}</span>
+              <Link href="/account" className={LINK}>
+                حسابي
+              </Link>
+              {isStaff && (
+                <Link href="/employee" className={LINK}>
+                  لوحة التحكم
                 </Link>
-                <Link
-                  href="/register"
-                  className="px-4 py-2 border-2 border-[#eab308] text-[#eab308] rounded-xl font-bold text-sm"
-                >
-                  إنشاء حساب
-                </Link>
-              </>
-            ) : (
-              <>
-                <span className="font-bold text-slate-300 text-sm">
-                  مرحباً، {username}
-                </span>
-                {isStaff && (
-                  <Link
-                    href="/employee"
-                    className="px-4 py-2 bg-[#eab308] text-[#0f172a] rounded-xl font-black shadow-lg text-sm"
-                  >
-                    لوحة التحكم
-                  </Link>
-                )}
-                <LogoutButton />
-              </>
-            )}
-          </div>
+              )}
+              <LogoutButton />
+            </div>
+          )}
         </div>
       </div>
     </nav>

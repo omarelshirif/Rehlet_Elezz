@@ -11,9 +11,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ detail: "بيانات غير صالحة" }, { status: 400 });
   }
 
+  const clientIp = req.headers.get("x-forwarded-for");
   const djangoRes = await fetch(`${API_BASE_URL}/auth/login/`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // Django sees this server as the caller, so pass on who's really asking:
+      // its rate limit would otherwise count all visitors as one.
+      ...(clientIp ? { "X-Forwarded-For": clientIp } : {}),
+    },
     body: JSON.stringify(body),
     cache: "no-store",
   });

@@ -1,53 +1,36 @@
 import Link from "next/link";
+import BrandLogo from "@/components/BrandLogo";
+import EmployeeNavLinks from "@/components/EmployeeNavLinks";
 import LogoutButton from "@/components/LogoutButton";
-import { getStoredUsername } from "@/lib/api-server";
+import { apiServerFetch, getStoredUsername } from "@/lib/api-server";
 
-const links = [
-  { href: "/employee", label: "لوحة التحكم" },
-  { href: "/employee/requests", label: "الطلبات" },
-  { href: "/employee/customers", label: "العملاء" },
-  { href: "/employee/properties", label: "العقارات" },
-  { href: "/employee/matches", label: "التوافقات الذكية" },
-  { href: "/employee/sync", label: "مزامنة البيانات" },
-];
+// The badge is a convenience, so a failure here must not take the page down.
+async function getAlerts(): Promise<{ new_matches: number; failed_syncs: number }> {
+  try {
+    return await apiServerFetch("/employee/alerts/");
+  } catch {
+    return { new_matches: 0, failed_syncs: 0 };
+  }
+}
 
 export default async function EmployeeNav() {
-  const username = await getStoredUsername();
+  const [username, alerts] = await Promise.all([getStoredUsername(), getAlerts()]);
 
   return (
-    <nav className="bg-navy shadow-xl border-b-2 border-gold sticky top-0 z-50">
-      <div className="container mx-auto px-4 py-4 flex justify-between items-center flex-wrap gap-3">
-        <Link href="/employee" className="flex items-center gap-2">
-          <span className="text-xl font-black text-white tracking-tighter">
-            رحلة العز <span className="text-gold">لوحة التحكم</span>
-          </span>
-        </Link>
-
-        <div className="flex items-center gap-4 md:gap-6 flex-wrap text-sm">
-          {links.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className="text-white hover:text-gold font-bold transition"
-            >
-              {link.label}
-            </Link>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-4 text-white">
-          <Link
-            href="/"
-            className="text-slate-300 hover:text-gold font-bold text-sm transition"
-          >
+    <aside className="bg-navy text-white lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex flex-col gap-4 p-4 z-40">
+      <BrandLogo href="/employee" onDark />
+      <nav className="lg:flex-1 lg:overflow-y-auto min-w-0">
+        <EmployeeNavLinks newMatches={alerts.new_matches} failedSyncs={alerts.failed_syncs} />
+      </nav>
+      <div className="flex lg:flex-col lg:items-stretch items-center justify-between gap-2 border-t border-white/10 pt-3 text-sm">
+        <span className="text-slate-400 px-3 truncate">{username}</span>
+        <div className="flex lg:flex-col items-center lg:items-stretch gap-1">
+          <Link href="/" className="px-3 py-2 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white transition">
             الموقع العام
           </Link>
-          <span className="font-bold text-slate-300 text-sm hidden sm:inline">
-            مرحباً، {username}
-          </span>
-          <LogoutButton className="px-4 py-2 bg-red-500/10 text-red-400 rounded-xl font-bold hover:bg-red-500/20 transition text-sm" />
+          <LogoutButton className="px-3 py-2 rounded-lg text-right text-red-300 hover:bg-white/5 transition" />
         </div>
       </div>
-    </nav>
+    </aside>
   );
 }

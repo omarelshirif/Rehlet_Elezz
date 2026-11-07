@@ -1,4 +1,5 @@
 // Shared TypeScript types mirroring the Django REST API contract.
+import type { PricePeriod } from "@/components/PropertyPrice";
 
 export interface Paginated<T> {
   count: number;
@@ -23,6 +24,8 @@ export interface PropertyListItem {
   is_agency_property: boolean;
   created_at: string;
   main_image: string | null;
+  is_active?: boolean;
+  price_period: PricePeriod;
 }
 
 export interface PropertyImage {
@@ -33,12 +36,53 @@ export interface PropertyImage {
 export interface PropertyOwner {
   id: number;
   name: string;
-  phone: string;
+  phone: string | null;
   email: string | null;
   customer_type: string;
 }
 
+// What anonymous visitors get from GET /properties/<id>/. Mirrors Django's
+// PublicPropertyDetailSerializer: no owner, advertiser, commission or source link.
+export interface PublicPropertyDetail extends PropertyListItem {
+  description: string | null;
+  street: string | null;
+  location_url: string | null;
+  livings: number | null;
+  floor: string | null;
+  features: string | null;
+  license_number: string | null;
+  plan_number: string | null;
+  age: string | number | null;
+  street_width: string | null;
+  facade: string | null;
+  status: string | null;
+  images: PropertyImage[];
+  contact_name: string | null;
+  contact_phone: string | null;
+}
+
+export const INQUIRY_STATUS_LABELS = {
+  new: "جديد",
+  contacted: "تم التواصل",
+  visited: "تمت المعاينة",
+  closed: "تم البيع/الإيجار",
+} as const;
+
+export type InquiryStatus = keyof typeof INQUIRY_STATUS_LABELS;
+
+export interface Inquiry {
+  id: number;
+  customer_name: string;
+  customer_phone: string | null;
+  property: number;
+  property_title: string;
+  message: string;
+  status: InquiryStatus;
+  created_at: string;
+}
+
 export interface PropertyDetail extends PropertyListItem {
+  external_id: string | null;
   description: string | null;
   address: string | null;
   street: string | null;
@@ -60,12 +104,16 @@ export interface PropertyDetail extends PropertyListItem {
   advertiser_phone: string | null;
   link: string | null;
   images: PropertyImage[];
+  source_ended_at: string | null;
+  manager: number | null;
+  manager_name: string | null;
+  staff_edited_fields: string[];
 }
 
 export interface Customer {
   id: number;
   name: string;
-  phone: string;
+  phone: string | null;
   email: string | null;
   customer_type: string;
   requests_count?: number;
@@ -90,6 +138,19 @@ export interface PropertyRequestItem {
   max_price: number | string | null;
   created_at: string;
   link: string | null;
+  assigned_to: number | null;
+  assigned_to_name: string | null;
+  is_active: boolean;
+}
+
+export interface StaffMember {
+  id: number;
+  name: string;
+}
+
+export interface PropertyFilterOptions {
+  districts: string[];
+  property_types: string[];
 }
 
 export interface PropertyMatch {
@@ -97,10 +158,13 @@ export interface PropertyMatch {
   request: PropertyRequestItem;
   property: PropertyListItem;
   match_score: number;
+  price_fit: string;
+  area_fit: string;
   is_sent_to_customer: boolean;
   is_handled: boolean;
   created_at: string;
-  whatsapp_link: string;
+  whatsapp_link: string | null;
+  property_images: PropertyImage[];
 }
 
 export interface DashboardStats {
@@ -114,11 +178,21 @@ export interface DashboardStats {
 
 export interface RequestMatchesResponse {
   property_request: PropertyRequestItem;
+  total_matches: number;
+  hidden_matches: number;
   matches: PropertyMatch[];
 }
 
 export interface EmployeeMatchesResponse {
-  matches: (PropertyRequestItem & { total_matches: number })[];
+  count: number;
+  next: string | null;
+  previous: string | null;
+  matches: (PropertyRequestItem & {
+    total_matches: number;
+    pending_matches: number;
+    new_matches: number;
+    best_match_score: number;
+  })[];
   total_matches_found: number;
 }
 
@@ -144,3 +218,24 @@ export const REQUEST_TYPE_CHOICES = [
   { value: "شراء", label: "شراء" },
   { value: "إيجار", label: "إيجار" },
 ] as const;
+
+export interface MyRequest {
+  id: number;
+  request_type: string;
+  property_type: string;
+  city: string;
+  district: string;
+  price_display: string | null;
+  created_at: string;
+  match_count: number;
+}
+
+export interface MyInquiry {
+  id: number;
+  property: number;
+  property_title: string;
+  property_active: boolean;
+  message: string;
+  status_label: string;
+  created_at: string;
+}

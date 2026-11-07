@@ -27,25 +27,25 @@ export default function Pagination({
       {hasPrevious ? (
         <Link
           href={buildHref(page - 1)}
-          className="px-5 py-2 rounded-xl font-bold bg-navy text-white hover:bg-slate-800 transition"
+          className="px-5 py-2 rounded-lg font-medium bg-navy text-white hover:bg-slate-800 transition"
         >
           السابق
         </Link>
       ) : (
-        <span className="px-5 py-2 rounded-xl font-bold bg-navy text-white opacity-30 cursor-not-allowed">
+        <span className="px-5 py-2 rounded-lg font-medium bg-navy text-white opacity-30 cursor-not-allowed">
           السابق
         </span>
       )}
-      <span className="font-black text-slate-700">صفحة {page}</span>
+      <span className="font-bold text-slate-700">صفحة {page}</span>
       {hasNext ? (
         <Link
           href={buildHref(page + 1)}
-          className="px-5 py-2 rounded-xl font-bold bg-navy text-white hover:bg-slate-800 transition"
+          className="px-5 py-2 rounded-lg font-medium bg-navy text-white hover:bg-slate-800 transition"
         >
           التالي
         </Link>
       ) : (
-        <span className="px-5 py-2 rounded-xl font-bold bg-navy text-white opacity-30 cursor-not-allowed">
+        <span className="px-5 py-2 rounded-lg font-medium bg-navy text-white opacity-30 cursor-not-allowed">
           التالي
         </span>
       )}

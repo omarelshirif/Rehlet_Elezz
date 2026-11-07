@@ -3,6 +3,8 @@ import re
 import json
 import httpx
 from playwright.async_api import async_playwright
+from django.conf import settings
+from listings.phones import normalize_phone
 from django.core.management.base import BaseCommand
 from django.core.files.base import ContentFile
 from django.db.models import Count, Q
@@ -134,10 +136,10 @@ class Command(BaseCommand):
         )
 
         async with httpx.AsyncClient() as client:
-            telegram_token   = "8288547372:AAH1vXmItk7S4NA2fwyYIeTHyF4vFDRm0Lc"
-            telegram_chat_id = "5437511403"
+            telegram_token   = settings.TELEGRAM_BOT_TOKEN
+            telegram_chat_id = settings.TELEGRAM_CHAT_ID
 
-            if telegram_token != "ضع_توكن_هنا":
+            if telegram_token:
                 try:
                     telegram_url = f"https://api.telegram.org/bot{telegram_token}/sendMessage"
                     await client.post(telegram_url, json={"chat_id": telegram_chat_id, "text": message}, timeout=10.0)
@@ -389,7 +391,7 @@ class Command(BaseCommand):
                         if phone:
                             def get_or_create_customer(c_phone, c_name):
                                 customer, created = Customer.objects.get_or_create(
-                                    phone=c_phone,
+                                    phone=normalize_phone(c_phone),
                                     defaults={
                                         'name': c_name if c_name else 'عميل غير معروف',
                                         'customer_type': 'owner'

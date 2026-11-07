@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { apiServerFetch, ApiServerError } from "@/lib/api-server";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const qs = req.nextUrl.search;
   try {
-    const data = await apiServerFetch("/employee/matches/");
+    const data = await apiServerFetch(`/employee/matches/${qs}`);
     return NextResponse.json(data);
   } catch (err) {
     if (err instanceof ApiServerError) {

@@ -11,9 +11,11 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from datetime import timedelta
+import sys
 from pathlib import Path
 import os
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -31,10 +33,27 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-change-me-in-.env')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'True') == 'True'
 
+if not DEBUG and SECRET_KEY.startswith('django-insecure'):
+    raise ImproperlyConfigured('Set a real SECRET_KEY in .env before running with DEBUG=False.')
+
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if h.strip()]
 
 # Used by PropertyMatch.generate_whatsapp_link() to build a link to the Next.js frontend
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
+
+# The agency's public contact, shown on property pages
+AGENCY_NAME = os.environ.get('AGENCY_NAME', 'تركي الحربي للتسويق العقاري')
+AGENCY_PHONE = os.environ.get('AGENCY_PHONE', '+966590564760')
+
+# Hourly sync and continuous matching, started automatically with the web server
+BACKGROUND_SYNC_ENABLED = os.environ.get('BACKGROUND_SYNC_ENABLED', 'True') == 'True'
+
+# Credentials for the data sources, kept in .env and never in code
+DEALAPP_TOKEN = os.environ.get('DEALAPP_TOKEN', '')
+TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '')
+# Hourly Telegram summary of new matches. Alerts in the employee panel are always on.
+MATCH_ALERTS_TELEGRAM = os.environ.get('MATCH_ALERTS_TELEGRAM', 'False') == 'True'
 
 
 # Application definition
@@ -48,6 +67,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
 ]
 
@@ -74,6 +94,19 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 12,
+    'DEFAULT_THROTTLE_RATES': {
+        'public_inquiries': '20/hour',
+        'public_requests': '20/hour',
+        'register': '10/hour',
+        'login': '60/hour',
+        'login_username': '20/hour',
+    },
+    # Per-IP limits read the last X-Forwarded-For entry. In production, nginx must
+    # overwrite that header with the real address (proxy_set_header X-Forwarded-For
+    # $remote_addr) for both Next.js and Django, or visitors can forge it and dodge
+    # them. The per-account login limit doesn't depend on this.
+    'NUM_PROXIES': 1,
+    'EXCEPTION_HANDLER': 'listings.api.throttles.api_exception_handler',
 }
 
 SIMPLE_JWT = {
@@ -105,11 +138,69 @@ WSGI_APPLICATION = 'Rehlet_Elezz.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+if os.environ.get('POSTGRES_DB'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ['POSTGRES_DB'],
+            'USER': os.environ.get('POSTGRES_USER', ''),
+            'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+            'HOST': os.environ.get('POSTGRES_HOST', '127.0.0.1'),
+            'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+            'CONN_MAX_AGE': 60,
+        }
     }
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+            # Parallel sync tasks write at the same time, so wait for a lock
+            # instead of failing with "database is locked" after the default 5s.
+            'OPTIONS': {
+                'timeout': 30,
+                # WAL lets the site keep reading and writing during long background syncs.
+                'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+            },
+        }
+    }
+
+# Rate-limit counters must be shared when more than one server process runs.
+if os.environ.get('REDIS_URL'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': os.environ['REDIS_URL'],
+        }
+    }
+
+# The public address images are served from, e.g. https://example.com. Next.js talks to
+# Django directly on the server, so a request's own address isn't one browsers can reach.
+PUBLIC_MEDIA_ORIGIN = os.environ.get('PUBLIC_MEDIA_ORIGIN', '').rstrip('/')
+
+# Daily backups. By default they stay on this disk, which protects from mistakes but not
+# from losing the disk. Point BACKUP_DIR at an external drive or a synced cloud folder for
+# that, and images get copied there too, since a copy on the same disk adds little for them.
+BACKUP_DIR = os.environ.get('BACKUP_DIR') or str(BASE_DIR.parent / 'backups' / 'auto')
+BACKUP_INCLUDES_IMAGES = bool(os.environ.get('BACKUP_DIR'))
+
+# How long expensive totals on the employee pages are reused. Off in tests, which check exact numbers.
+COUNT_CACHE_SECONDS = 0 if 'test' in sys.argv else 60
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'True') == 'True'
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '3600'))
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith('https://')]
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'root': {'handlers': ['console'], 'level': 'INFO' if not DEBUG else 'WARNING'},
 }
 
 
@@ -137,7 +228,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Riyadh'
 
 USE_I18N = True
 
@@ -150,7 +241,21 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STORAGES = {
+    # Images move to S3-compatible storage (AWS, Cloudflare R2...) when a bucket is set.
     'default': {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': os.environ['MEDIA_S3_BUCKET'],
+            'region_name': os.environ.get('MEDIA_S3_REGION') or None,
+            'endpoint_url': os.environ.get('MEDIA_S3_ENDPOINT') or None,
+            'access_key': os.environ.get('MEDIA_S3_ACCESS_KEY') or None,
+            'secret_key': os.environ.get('MEDIA_S3_SECRET_KEY') or None,
+            'custom_domain': os.environ.get('MEDIA_S3_PUBLIC_DOMAIN') or None,
+            'location': 'media',
+            'querystring_auth': False,
+            'file_overwrite': False,
+        },
+    } if os.environ.get('MEDIA_S3_BUCKET') else {
         'BACKEND': 'django.core.files.storage.FileSystemStorage',
     },
     'staticfiles': {

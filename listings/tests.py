@@ -1,9 +1,11 @@
+import io
 import shutil
 import tempfile
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 from rest_framework import status
 
@@ -75,14 +77,14 @@ class PropertyRequestPublicAPITests(APITestCase):
         }
         resp = self.client.post('/api/property-requests/', payload, format='json')
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Customer.objects.filter(phone='0511111111').count(), 1)
-        self.assertEqual(PropertyRequest.objects.filter(customer__phone='0511111111').count(), 1)
+        self.assertEqual(Customer.objects.filter(phone='+966511111111').count(), 1)
+        self.assertEqual(PropertyRequest.objects.filter(customer__phone='+966511111111').count(), 1)
 
         # second submission with same phone should not create a duplicate customer
         payload['customer_name'] = 'Different Name'
         resp2 = self.client.post('/api/property-requests/', payload, format='json')
         self.assertEqual(resp2.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Customer.objects.filter(phone='0511111111').count(), 1)
+        self.assertEqual(Customer.objects.filter(phone='+966511111111').count(), 1)
 
 
 class AuthAPITests(APITestCase):
@@ -163,7 +165,7 @@ class EmployeeEndpointPermissionTests(APITestCase):
         resp = self.client.post('/api/employee/requests/', payload, format='json',
                                  HTTP_AUTHORIZATION=f'Bearer {token}')
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        req = PropertyRequest.objects.get(customer__phone='0522222222')
+        req = PropertyRequest.objects.get(customer__phone='+966522222222')
         self.assertEqual(req.purpose, 'شراء')
         self.assertEqual(req.request_type, 'شراء')
 
@@ -172,14 +174,14 @@ class EmployeeEndpointPermissionTests(APITestCase):
         payload['purpose'] = 'إيجار'
         resp2 = self.client.post('/api/employee/requests/', payload, format='json',
                                   HTTP_AUTHORIZATION=f'Bearer {token}')
-        req2 = PropertyRequest.objects.get(customer__phone='0533333333')
+        req2 = PropertyRequest.objects.get(customer__phone='+966533333333')
         self.assertEqual(req2.purpose, 'إيجار')
 
     def test_add_property_with_images(self):
         token = self._token_for('staff1', 'pw12345678')
-        # 1x1 transparent GIF — smallest valid image Pillow's ImageField validator will accept
-        gif_bytes = bytes.fromhex('47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b')
-        image = SimpleUploadedFile('test.gif', gif_bytes, content_type='image/gif')
+        buffer = io.BytesIO()
+        Image.new('RGB', (1, 1)).save(buffer, format='PNG')
+        image = SimpleUploadedFile('test.png', buffer.getvalue(), content_type='image/png')
         resp = self.client.post('/api/employee/properties/', {
             'title': 'عقار جديد', 'city': 'جدة', 'is_agency_property': 'true', 'images': [image],
         }, format='multipart', HTTP_AUTHORIZATION=f'Bearer {token}')

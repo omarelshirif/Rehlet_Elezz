@@ -15,7 +15,7 @@ export default function ImageGallery({
 
   if (images.length === 0) {
     return (
-      <div className="w-full aspect-[16/10] rounded-2xl bg-slate-200 flex items-center justify-center text-slate-400 font-bold">
+      <div className="w-full aspect-[16/10] rounded-xl bg-slate-200 flex items-center justify-center text-slate-400 font-medium">
         لا توجد صور لهذا العقار
       </div>
     );
@@ -23,7 +23,7 @@ export default function ImageGallery({
 
   return (
     <div>
-      <div className="relative w-full aspect-[16/10] rounded-2xl overflow-hidden bg-slate-200">
+      <div className="relative w-full aspect-[16/10] rounded-xl overflow-hidden bg-slate-200">
         <Image
           src={images[active].url}
           alt={title}
@@ -40,7 +40,7 @@ export default function ImageGallery({
               key={img.id}
               type="button"
               onClick={() => setActive(idx)}
-              className={`relative shrink-0 w-24 h-20 rounded-xl overflow-hidden border-2 transition ${
+              className={`relative shrink-0 w-24 h-20 rounded-lg overflow-hidden border-2 transition ${
                 idx === active ? "border-gold" : "border-transparent opacity-70"
               }`}
             >

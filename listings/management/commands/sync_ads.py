@@ -70,7 +70,7 @@
 #     help = 'مزامنة العروض من DealApp'
 
 #     # التوكن الصحيح والمحدث بدون أي زيادات ضارة
-#     TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk"
+#     TOKEN = "<moved to .env>"
 
 #     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
 
@@ -241,17 +241,18 @@
 #             return None
 
 
-import os
 import random
-import urllib3
 import httpx
 import asyncio
+from collections import Counter
 from django.core.files.base import ContentFile
-from django.core.management.base import BaseCommand
-from listings.models import Property, PropertyImage
-
-# إخفاء تحذيرات الـ SSL بسبب المراقبة أو جدار الحماية
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+from listings.models import Property, PropertyImage, SyncState
+from listings.phones import normalize_phone
+from listings.sync_runner import LOOKBACK, parse_api_datetime, recent_cutoff
+from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -278,13 +279,63 @@ def get_random_headers(token: str) -> dict:
     }
     return headers
 
+TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+LIST_PAGE_TRIES = 3
+
+
+async def fetch_list_page(client, url, params, headers):
+    """A list page and its JSON. Passing problems get two more tries, with a pause. A refusal
+    like 401 or 403 comes straight back, and the last error is raised if every try fails."""
+    for attempt in range(1, LIST_PAGE_TRIES + 1):
+        try:
+            resp = await client.get(url, params=params, headers=headers)
+            if resp.status_code == 200:
+                return resp, resp.json()
+            if resp.status_code not in TRANSIENT_STATUS or attempt == LIST_PAGE_TRIES:
+                return resp, None
+        except (httpx.RequestError, ValueError):
+            if attempt == LIST_PAGE_TRIES:
+                raise
+        await asyncio.sleep(random.uniform(8.0, 15.0))
+
+
+async def fetch_detail(client, url, headers):
+    """When DealApp says to slow down, wait as long as it asks, then try once more."""
+    resp = await client.get(url, headers=headers)
+    if resp.status_code != 429:
+        return resp
+    try:
+        wait = min(max(float(resp.headers.get("retry-after", "")), 1.0), 120.0)
+    except ValueError:
+        wait = random.uniform(30.0, 60.0)
+    await asyncio.sleep(wait)
+    return await client.get(url, headers=headers)
+
+
+def describe_item_errors(errors: Counter) -> str:
+    """e.g. "HTTP 429: 100، ValueError: 5": what went wrong, most common first."""
+    return "، ".join(f"{kind}: {count}" for kind, count in errors.most_common())
+
+
+def responsible_contact(rega_data: dict) -> dict:
+    """Who the listing's license names, for employees. A missing value leaves what's stored
+    alone, and the public site keeps sending leads to the agency whatever is saved here."""
+    name = str(rega_data.get("responsibleEmployeeName") or "").strip()
+    phone = normalize_phone(rega_data.get("responsibleEmployeePhoneNumber"))
+    return {
+        **({"agent_name": name[:200]} if name else {}),
+        **({"agent_phone": phone} if phone else {}),
+    }
+
+
 class Command(BaseCommand):
     help = 'مزامنة العروض التفصيلية وصور الهيئة من DealApp بنظام أمان متطور وبدون أخطاء تشفير'
 
     # التوكن الفعلي الخاص بك المنسوخ من السيرفر
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk"
+    TOKEN = settings.DEALAPP_TOKEN
     
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
+    RENT_PERIODS = {"DAILY": "daily", "MONTHLY": "monthly", "ANNUALLY": "annual"}
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -292,18 +343,40 @@ class Command(BaseCommand):
             help="أقصى عدد إعلانات يتم سحبها (افتراضيًا بدون حد أقصى)",
         )
 
-    def handle(self, *args, **options):
-        asyncio.run(self.fetch_and_sync_ads(limit=options.get("limit")))
+    def _item_errors_note(self):
+        return f"فشل {sum(self.item_errors.values())} عنصر ({describe_item_errors(self.item_errors)})"
 
-    async def fetch_and_sync_ads(self, limit=None):
+    def final_failure(self):
+        """A failed page mustn't hide what the panel would otherwise say about failed items."""
+        return f"{self.failure} | {self._item_errors_note()}" if self.item_errors else self.failure
+
+    def handle(self, *args, **options):
+        if not self.TOKEN:
+            raise CommandError("DEALAPP_TOKEN غير مضبوط في ملف .env")
+        limit = options.get("limit")
+        self.failure = None
+        self.item_errors = Counter()
+        started = timezone.now()
+        state, _ = SyncState.objects.get_or_create(task="ads")
+        asyncio.run(self.fetch_and_sync_ads(
+            cutoff=recent_cutoff(state, started),
+            oldest_created=started - LOOKBACK,
+            limit=limit,
+        ))
+        if self.failure:
+            raise CommandError(self.final_failure())
+        if self.item_errors:
+            self.stdout.write(self.style.WARNING(
+                f"⚠️ {self._item_errors_note()}، "
+                "وسيُعاد فحصها في التشغيل التالي."
+            ))
+        elif limit is None:
+            SyncState.objects.filter(task="ads").update(checkpoint=started)
+
+    async def fetch_and_sync_ads(self, cutoff, oldest_created, limit=None):
         list_url = "https://api.dealapp.sa/production/ad"
         details_base_url = "https://api.dealapp.sa/production/ad"
         
-        # إنشاء مجلد حفظ الصور في مسار Django الرئيسي إن لم يكن موجوداً
-        images_folder = os.path.join(os.getcwd(), "dealapp_images")
-        if not os.path.exists(images_folder):
-            os.makedirs(images_folder)
-
         total_saved = 0
         total_updated = 0
         ads_counter = 0
@@ -316,30 +389,41 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات العميقة لـ {total_pages * 10} طلب بنظام الـ Delay الذكي..."))
 
-        # تفعيل دعم الـ HTTP/2 والـ التوجيه التلقائي مع تجاهل فحص الـ SSL لحماية الاتصال من التوقف
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, verify=False, http2=True) as client:
+        self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
+
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, http2=True) as client:
             while current_page <= total_pages:
                 self.stdout.write(f"\n✨ --- جاري فحص الصفحة {current_page} ---")
                 
-                params = {"limit": 10, "page": current_page}
+                # الأحدث تحديثًا الأول، فأي إعلان جديد بيظهر في أول الصفحات
+                params = {
+                    "limit": 10,
+                    "page": current_page,
+                    "city": DEALAPP_TARGET_CITY_ID,
+                    "sortBy": "refreshed.at",
+                    "sort": -1,
+                }
                 headers = get_random_headers(self.TOKEN)
 
                 # تأخير عشوائي بسيط قبل طلب الصفحة الرئيسية لمحاكاة السلوك البشري
                 await asyncio.sleep(random.uniform(1.5, 3.5))
 
                 try:
-                    resp = await client.get(list_url, params=params, headers=headers)
+                    resp, data = await fetch_list_page(client, list_url, params, headers)
                     
                     if resp.status_code == 401:
-                        self.stdout.write(self.style.ERROR("🔒 خطأ 401: التوكن انتهت صلاحيته أو غير صحيح، يرجى تجديد الـ Bearer Token."))
-                        break
-                    
-                    if resp.status_code != 200:
-                        self.stdout.write(self.style.ERROR(f"🚫 خطأ في جلب الصفحة {current_page} - كود: {resp.status_code}"))
+                        self.failure = "توكن ديل أب انتهت صلاحيته أو غير صحيح"
                         break
 
-                    # قراءة الـ json مباشرة؛ حيث ستتولى مكتبة httpx قراءة الـ Encoding الصحيح للنص غير المضغوط
-                    data = resp.json()
+                    # ديل أب بيرفض الصفحات العميقة (حوالي 45)، وده أقصى المتاح مش عطل
+                    if resp.status_code == 403 and current_page > 1:
+                        self.stdout.write(self.style.WARNING(f"⛔ ديل أب لا يتيح أبعد من الصفحة {current_page - 1}."))
+                        break
+
+                    if resp.status_code != 200:
+                        self.failure = f"خطأ في جلب الصفحة {current_page} من ديل أب - كود: {resp.status_code}"
+                        break
+
                     ads_list = data.get("data", []) if isinstance(data.get("data"), list) else data.get("data", {}).get("data", [])
                     
                     if not ads_list:
@@ -352,6 +436,22 @@ class Command(BaseCommand):
                     for item in ads_list:
                         ad_id = item.get("id") or item.get("_id")
                         if not ad_id:
+                            continue
+
+                        # حماية إضافية: تخطي أي إعلان خارج المدينة المستهدفة قبل طلب تفاصيله
+                        if not is_target_city((item.get("city") or {}).get("name_ar")):
+                            continue
+
+                        # الترتيب بآخر تحديث، فأول إعلان أقدم من المطلوب معناه خلصنا
+                        refreshed_at = parse_api_datetime((item.get("refreshed") or {}).get("at"))
+                        if refreshed_at is not None and refreshed_at < cutoff:
+                            self.stdout.write("✅ وصلنا لإعلانات أقدم من المطلوب.")
+                            limit_reached = True
+                            break
+
+                        # إعلان قديم اتعمله تحديث مش ضمن آخر شهر
+                        created_at = parse_api_datetime(item.get("createdAt"))
+                        if created_at is not None and created_at < oldest_created:
                             continue
 
                         ads_counter += 1
@@ -368,16 +468,14 @@ class Command(BaseCommand):
                         # 🌐 2. طلب تفاصيل الإعلان الداخلية العميقة
                         detail_url = f"{details_base_url}/{ad_id}"
                         try:
-                            detail_resp = await client.get(detail_url, headers=headers)
+                            detail_resp = await fetch_detail(client, detail_url, headers)
                             if detail_resp.status_code == 200:
                                 ad_details = detail_resp.json().get("data", {})
                                 if not ad_details:
                                     ad_details = item
 
                                 # 🏛️ تفكيك داتا الهيئة العامة للعقار الصحيحة بالكامل من regaRawData
-                                rega_data = ad_details.get("regaRawData", {})
-                                rega_name = rega_data.get("responsibleEmployeeName") or "غير محدد"
-                                rega_phone = rega_data.get("responsibleEmployeePhoneNumber") or "غير محدد"
+                                rega_data = ad_details.get("regaRawData") or {}
                                 rega_end_date = rega_data.get("endDate") or "غير محدد"
                                 rega_piece_number = rega_data.get("landNumber") or "غير محدد"
                                 rega_region = rega_data.get("location", {}).get("region") or "غير محدد"
@@ -400,12 +498,18 @@ class Command(BaseCommand):
                                         'district':      ad_details.get("district", {}).get("name_ar", ""),
                                         'purpose':       self.PURPOSE_MAP.get(ad_details.get("purpose", ""), "غير محدد"),
                                         'link':          f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
+                                        'rent_period':   self.RENT_PERIODS.get(ad_details.get("rentType"), ""),
+                                        'is_active':     True,
+                                        'license_number': ad_details.get("adLicenseNumber") or (rega_data.get("adLicenseNumber") or None),
+                                        'plan_number':   rega_data.get("planNumber") or None,
+                                        'source_ended_at': None,
+                                        **responsible_contact(rega_data),
                                     }
                                 )
 
                                 if created:
                                     total_saved += 1
-                                    self.stdout.write(self.style.SUCCESS(f"   🆕 [حفظ جديد] {ad_details.get('title')} | المسؤول: {rega_name}"))
+                                    self.stdout.write(self.style.SUCCESS(f"   🆕 [حفظ جديد] {ad_details.get('title')}"))
                                 else:
                                     total_updated += 1
                                     self.stdout.write(self.style.WARNING(f"   🟡 [تحديث] {ad_details.get('title')}"))
@@ -425,26 +529,23 @@ class Command(BaseCommand):
                                             img_urls.append(img_item.get("url"))
 
                                 # لا نعيد تحميل/حفظ الصور لو العقار عنده صور مربوطة بالفعل من مزامنة سابقة
-                                has_images = await obj.images.aexists()
+                                has_images = "images" in obj.staff_edited_fields or await obj.images.aexists()
 
-                                for img_index, img_url in enumerate(img_urls):
-                                    try:
-                                        img_res = await client.get(img_url, headers=headers, timeout=10.0)
-                                        content_type = img_res.headers.get("content-type", "")
-                                        if img_res.status_code == 200 and content_type.startswith("image/"):
-                                            img_name = os.path.join(images_folder, f"ad_{ad_id}_img_{img_index + 1}.jpg")
-                                            with open(img_name, 'wb') as f:
-                                                f.write(img_res.content)
-
-                                            # 🔗 ربط الصورة فعلياً بالعقار في قاعدة البيانات (PropertyImage)
-                                            # حتى تظهر في الـ API والموقع، وليس فقط محفوظة على الهارد
-                                            if not has_images:
+                                if not has_images:
+                                    for img_index, img_url in enumerate(img_urls):
+                                        try:
+                                            # الصور على نطاقات تانية، فالتوكن ما يتبعتش معاها
+                                            img_res = await client.get(
+                                                img_url, headers={"user-agent": headers["user-agent"]}, timeout=10.0,
+                                            )
+                                            content_type = img_res.headers.get("content-type", "")
+                                            if img_res.status_code == 200 and content_type.startswith("image/"):
                                                 await PropertyImage.objects.acreate(
                                                     property=obj,
                                                     image=ContentFile(img_res.content, name=f"ad_{ad_id}_img_{img_index + 1}.jpg"),
                                                 )
-                                    except:
-                                        pass # تجاوز أخطاء الصور الفردية لمواصلة عمل السكريبت بسلام
+                                        except Exception:
+                                            pass  # تجاوز أخطاء الصور الفردية لمواصلة عمل السكريبت بسلام
 
                                 # ⏳ 5. نظام التأخير العشوائي المصغر بعد كل بلوك لإخفاء نشاط البوت
                                 if limit is not None and (total_saved + total_updated) >= limit:
@@ -454,8 +555,11 @@ class Command(BaseCommand):
 
                                 await asyncio.sleep(random.uniform(1.5, 3.5))
 
+                            elif detail_resp.status_code != 404:
+                                self.item_errors[f"HTTP {detail_resp.status_code}"] += 1
                         except Exception as e:
                             self.stdout.write(self.style.ERROR(f"   ❌ خطأ داخل البلوك {ad_id}: {e}"))
+                            self.item_errors[type(e).__name__] += 1
 
                     if limit_reached:
                         break
@@ -466,9 +570,10 @@ class Command(BaseCommand):
 
                 except Exception as page_err:
                     self.stdout.write(self.style.ERROR(f"💥 حدث خطأ رئيسي بالصفحة {current_page}: {page_err}"))
+                    self.failure = self.failure or f"خطأ أثناء جلب الصفحة {current_page} من ديل أب ({type(page_err).__name__})"
                     await asyncio.sleep(10.0)
                     current_page += 1
 
         self.stdout.write(self.style.SUCCESS(
-            f"\n🎉 اكتملت المزامنة الضخمة! محفوظ في الديجانجو: {total_saved} | محدّث: {total_updated}\n📸 جميع الصور في مجلد: {images_folder}"
+            f"\n🎉 اكتملت المزامنة الضخمة! محفوظ في الديجانجو: {total_saved} | محدّث: {total_updated}"
         ))

@@ -1,17 +1,26 @@
 import asyncio
-import json
 import random
+import re
+import time
+from datetime import timedelta
 from urllib.parse import quote
+
 import httpx
-from asgiref.sync import sync_to_async
 from django.core.files.base import ContentFile
-from django.core.management.base import BaseCommand
-from listings.models import Property, PropertyImage
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+
+from listings.models import Property, PropertyImage, SyncState
+from listings.sync_city import TARGET_CITY_NAME, is_target_city
+from listings.sync_runner import LOOKBACK, OVERLAP
 
 # صور Aqar.fm تتوفر كأسماء ملفات فقط عبر GraphQL (حقل imgs) وليست روابط كاملة —
 # النمط الفعلي لِـ CDN اتأكد منه بمعاينة صفحة إعلان حقيقية على الموقع
 AQAR_IMAGE_BASE_URL = "https://images.aqar.fm/webp/750x0/props/"
 AQAR_MAX_IMAGES_PER_LISTING = 20
+
+# قيم rent_period في عقار. اتأكدنا من 2 و3 بمقارنة الأسعار الفعلية (متوسط 5 آلاف مقابل 59 ألف)
+AQAR_RENT_PERIODS = {1: "daily", 2: "monthly", 3: "annual"}
 
 
 # ======================================================
@@ -22,54 +31,21 @@ LISTING_BASE_URL = "https://sa.aqar.fm/" + quote("عقارات", safe="") + "/"
 GRAPHQL_URL      = "https://sa.aqar.fm/graphql"
 
 # ──────────────────────────────────────────────────────
-# Browser Profiles
+# Request identity
 # ──────────────────────────────────────────────────────
-BROWSER_PROFILES = [
-    {
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-        "accept": "application/json, text/plain, */*",
-        "accept-language": "ar-SA,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-origin",
-    },
-    {
-        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "sec-ch-ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"macOS"',
-        "accept": "application/json, text/plain, */*",
-        "accept-language": "ar-SA,ar;q=0.9,en-US;q=0.8",
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-origin",
-    },
-    {
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-        "sec-ch-ua": '"Google Chrome";v="123", "Not:A-Brand";v="8", "Chromium";v="123"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-        "accept": "application/json, */*",
-        "accept-language": "ar,en-US;q=0.9,en;q=0.8",
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-origin",
-    },
-]
+# هوية صريحة بدل انتحال متصفح: الطلبات اللي بتنتحل Chrome اترفضت بـ 403 من Cloudflare،
+# وبالهوية دي نفس النقاط بترد عادي.
+AQAR_USER_AGENT = "RehletElezzSync/1.0"
+TRANSIENT_STATUS = {500, 502, 503, 504}
 
 
 def get_session_headers() -> dict:
-    profile = random.choice(BROWSER_PROFILES).copy()
-    profile.update({
-        "content-type": "application/json",
-        "referer":      "https://sa.aqar.fm/" + quote("عقارات", safe=""),
-        "origin":       "https://sa.aqar.fm",
-        "connection":   "keep-alive",
-    })
-    return profile
+    return {
+        "user-agent":      AQAR_USER_AGENT,
+        "accept":          "application/json",
+        "accept-language": "ar-SA,ar;q=0.9",
+        "content-type":    "application/json",
+    }
 
 
 # ──────────────────────────────────────────────────────
@@ -91,10 +67,6 @@ async def delay_between_pages():
     await asyncio.sleep(base)
 
 
-async def delay_warmup():
-    await asyncio.sleep(_gaussian_delay(mean=2.0, std=0.5, min_val=1.0, max_val=4.0))
-
-
 async def delay_micro():
     await asyncio.sleep(_gaussian_delay(mean=0.5, std=0.2, min_val=0.2, max_val=1.5))
 
@@ -102,31 +74,33 @@ async def delay_micro():
 # ──────────────────────────────────────────────────────
 # Category Map
 # ──────────────────────────────────────────────────────
+# اتراجعت بمقارنة أوصاف إعلانات فعلية من كل نوع في الرياض. 43 و55 فيهم بيع وإيجار مع بعض،
+# فغرضهم "غير محدد" بدل غرض متخمّن يبوظ المطابقة. و26 متساب لأن إعلاناته قليلة ومتفرقة.
 AQAR_CATEGORY_MAP: dict[int, dict] = {
-    1:  {"ar": "شقة للإيجار",        "type": "شقة",        "purpose": "للإيجار"},
-    2:  {"ar": "شقة للبيع",          "type": "شقة",        "purpose": "للبيع"},
-    3:  {"ar": "فيلا للبيع",         "type": "فيلا",       "purpose": "للبيع"},
-    4:  {"ar": "فيلا للإيجار",       "type": "فيلا",       "purpose": "للإيجار"},
-    5:  {"ar": "أرض للبيع",          "type": "أرض",        "purpose": "للبيع"},
-    6:  {"ar": "عمارة للبيع",        "type": "عمارة",      "purpose": "للبيع"},
-    7:  {"ar": "عمارة للإيجار",      "type": "عمارة",      "purpose": "للإيجار"},
-    8:  {"ar": "دور للبيع",          "type": "دور",        "purpose": "للبيع"},
-    9:  {"ar": "دور للإيجار",        "type": "دور",        "purpose": "للإيجار"},
-    10: {"ar": "مكتب للإيجار",       "type": "مكتب",       "purpose": "للإيجار"},
-    11: {"ar": "مكتب للبيع",         "type": "مكتب",       "purpose": "للبيع"},
-    12: {"ar": "محل تجاري للإيجار",  "type": "محل تجاري",  "purpose": "للإيجار"},
-    13: {"ar": "محل تجاري للبيع",    "type": "محل تجاري",  "purpose": "للبيع"},
-    14: {"ar": "مستودع للإيجار",     "type": "مستودع",     "purpose": "للإيجار"},
-    15: {"ar": "مستودع للبيع",       "type": "مستودع",     "purpose": "للبيع"},
-    16: {"ar": "مزرعة للبيع",        "type": "مزرعة",      "purpose": "للبيع"},
-    17: {"ar": "مزرعة للإيجار",      "type": "مزرعة",      "purpose": "للإيجار"},
-    18: {"ar": "استراحة للإيجار",    "type": "استراحة",    "purpose": "للإيجار"},
-    19: {"ar": "غرفة للإيجار",       "type": "غرفة",       "purpose": "للإيجار"},
-    20: {"ar": "دوبلكس للبيع",       "type": "دوبلكس",     "purpose": "للبيع"},
-    21: {"ar": "دوبلكس للإيجار",     "type": "دوبلكس",     "purpose": "للإيجار"},
-    22: {"ar": "أرض تجارية للبيع",   "type": "أرض تجارية", "purpose": "للبيع"},
-    23: {"ar": "استوديو للإيجار",    "type": "استوديو",    "purpose": "للإيجار"},
-    24: {"ar": "استوديو للبيع",      "type": "استوديو",    "purpose": "للبيع"},
+    1:  {"ar": "شقة للإيجار",     "type": "شقة",     "purpose": "للإيجار"},
+    2:  {"ar": "أرض للبيع",       "type": "أرض",     "purpose": "للبيع"},
+    3:  {"ar": "فيلا للبيع",      "type": "فيلا",    "purpose": "للبيع"},
+    4:  {"ar": "دور للإيجار",     "type": "دور",     "purpose": "للإيجار"},
+    5:  {"ar": "فيلا للإيجار",    "type": "فيلا",    "purpose": "للإيجار"},
+    6:  {"ar": "شقة للبيع",       "type": "شقة",     "purpose": "للبيع"},
+    7:  {"ar": "عمارة للبيع",     "type": "عمارة",   "purpose": "للبيع"},
+    8:  {"ar": "محل للإيجار",     "type": "محل",     "purpose": "للإيجار"},
+    10: {"ar": "استراحة للبيع",   "type": "استراحة", "purpose": "للبيع"},
+    12: {"ar": "مزرعة للبيع",     "type": "مزرعة",   "purpose": "للبيع"},
+    13: {"ar": "استراحة للإيجار", "type": "استراحة", "purpose": "للإيجار"},
+    14: {"ar": "مكتب للإيجار",    "type": "مكتب",    "purpose": "للإيجار"},
+    15: {"ar": "أرض للإيجار",     "type": "أرض",     "purpose": "للإيجار"},
+    16: {"ar": "عمارة للإيجار",   "type": "عمارة",   "purpose": "للإيجار"},
+    17: {"ar": "مستودع للإيجار",  "type": "مستودع",  "purpose": "للإيجار"},
+    19: {"ar": "غرفة للإيجار",    "type": "غرفة",    "purpose": "للإيجار"},
+    20: {"ar": "محل للبيع",       "type": "محل",     "purpose": "للبيع"},
+    22: {"ar": "دور للبيع",       "type": "دور",     "purpose": "للبيع"},
+    23: {"ar": "شاليه للإيجار",   "type": "شاليه",   "purpose": "للإيجار"},
+    25: {"ar": "مستودع للبيع",    "type": "مستودع",  "purpose": "للبيع"},
+    27: {"ar": "كشك للإيجار",     "type": "كشك",     "purpose": "للإيجار"},
+    43: {"ar": "مبنى استثماري",   "type": "مبنى استثماري", "purpose": "غير محدد"},
+    55: {"ar": "محطة وقود",       "type": "محطة وقود", "purpose": "غير محدد"},
+    58: {"ar": "استوديو للإيجار", "type": "استوديو", "purpose": "للإيجار"},
 }
 
 # ──────────────────────────────────────────────────────
@@ -135,7 +109,7 @@ AQAR_CATEGORY_MAP: dict[int, dict] = {
 SEARCH_QUERY = """
 query FindListings($size: Int!, $from: Int!) {
   Search {
-    find(size: $size, from: $from) {
+    find(size: $size, from: $from, where: {__WHERE__}) {
       total
       listings {
         id
@@ -150,6 +124,8 @@ query FindListings($size: Int!, $from: Int!) {
         livings
         create_time
         published_at
+        rent_period
+        ad_license_number
         has_img
         status
         family
@@ -186,14 +162,26 @@ query GetListing($id: Int!) {
 """
 
 
+def advertiser_names(user: dict) -> tuple[str, str]:
+    """(المعلن، الشخص المسؤول): الإعلان بيعرض اسم الشركة واسم الشخص كل واحد لوحده."""
+    person = (user.get("name") or "").strip()
+    return (user.get("company_name") or "").strip() or person, person
+
+
 class Command(BaseCommand):
     help = "مزامنة الإعلانات من Aqar.fm (بيانات نصية وصور)"
 
     PAGE_SIZE = 20
-    MAX_ADS   = None   # None = جلب كل شيء
+    # What the site last answered when a request gave nothing, for the sync panel.
+    last_problem = None
+    MAX_ADS   = None   # None = بدون حد (الحد للتجربة فقط ولا يحفظ التقدم)
+    DAY       = timedelta(days=1)
+    # كل إعلانات آخر 30 يوم بتتراجع مرة في اليوم عشان تتحدث أسعارها
+    FULL_SCAN_EVERY = timedelta(days=1)
 
     _city_map:     dict[int, str] = {}
     _session_hdrs: dict           = {}
+    _target_city_id: int | None   = None
 
     # ──────────────────────────────────────────────────
     # Helpers
@@ -210,14 +198,13 @@ class Command(BaseCommand):
         return cat["ar"] + (f" في {city}" if city else "")
 
     def extract_district_from_uri(self, uri: str) -> str:
-        if not uri or "حي-" not in uri:
+        found = re.search(r"(?:^|[-/])حي-(.+)", uri or "")
+        if not found:
             return ""
-        try:
-            after    = uri.split("حي-", 1)[1]
-            district = after.split("-مدينة-")[0]
-            return district.replace("-", " ").strip()
-        except Exception:
-            return ""
+        district = found.group(1)
+        for separator in ("-مدينة-", "-منطقة-", f"-{TARGET_CITY_NAME}"):
+            district = district.split(separator)[0]
+        return district.replace("-", " ").strip()
 
     def extract_district_from_content(self, content: str) -> str:
         if not content or "," not in content:
@@ -265,28 +252,6 @@ class Command(BaseCommand):
         try:   return str(int(float(raw)))
         except: return str(raw)
 
-    # ──────────────────────────────────────────────────
-    # Session warmup
-    # ──────────────────────────────────────────────────
-
-    async def _warmup_session(self, client: httpx.AsyncClient):
-        warmup_urls = [
-            ("GET", "https://sa.aqar.fm/en",              {}),
-            ("GET", "https://sa.aqar.fm/next-api/cities", {}),
-        ]
-        for method, url, params in warmup_urls:
-            try:
-                hdrs = {
-                    k: v for k, v in self._session_hdrs.items()
-                    if k not in ("content-type", "accept-encoding")
-                }
-                hdrs["accept"] = "text/html,application/xhtml+xml,*/*;q=0.8"
-                if method == "GET":
-                    await client.get(url, headers=hdrs, params=params, timeout=10.0)
-                await delay_warmup()
-            except Exception:
-                pass
-
     async def _load_cities(self, client: httpx.AsyncClient):
         try:
             hdrs = {
@@ -317,133 +282,181 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             "--limit", type=int, default=None,
-            help="أقصى عدد إعلانات يتم سحبها (افتراضيًا بدون حد أقصى)",
+            help="تجربة: أقصى عدد إعلانات يتم سحبها، ولا يتم حفظ التقدم",
+        )
+        parser.add_argument(
+            "--budget-minutes", type=int, default=50,
+            help="أقصى مدة للتشغيل، والباقي يكمل في التشغيل التالي",
         )
 
     def handle(self, *args, **options):
-        if options.get("limit") is not None:
-            self.MAX_ADS = options["limit"]
+        self.MAX_ADS = options.get("limit")
+        self.deadline = time.monotonic() + options["budget_minutes"] * 60
+        self.total_saved = 0
+        self.total_updated = 0
+        self.failure = None
         asyncio.run(self.fetch_and_sync_ads())
+        if self.failure:
+            raise CommandError(self.failure)
+
+    def _out_of_time(self):
+        return time.monotonic() >= self.deadline
+
+    def _limit_reached(self):
+        return bool(self.MAX_ADS) and (self.total_saved + self.total_updated) >= self.MAX_ADS
 
     async def fetch_and_sync_ads(self):
-        total_saved   = 0
-        total_updated = 0
-        current_from  = 0
-        grand_total   = None
-
         self._session_hdrs = get_session_headers()
-        browser_name = self._session_hdrs["user-agent"].split(")")[0].split("(")[-1][:30]
-        self.stdout.write(f"🌐 Profile: {browser_name}...")
+        now = timezone.now()
 
-        async with httpx.AsyncClient(
-            timeout=30.0,
-            follow_redirects=True,
-        ) as client:
-
-            await self._warmup_session(client)
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             await self._load_cities(client)
+
+            # من غير معرّف المدينة مفيش طريقة نحدد السحب، فنقف بدل ما نسحب المملكة كلها
+            self._target_city_id = next(
+                (cid for cid, name in self._city_map.items() if is_target_city(name)),
+                None,
+            )
+            if self._target_city_id is None:
+                self.failure = f"تعذر تحديد معرّف مدينة {TARGET_CITY_NAME} من الموقع"
+                return
+            self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
+
             await delay_between_pages()
 
-            while True:
-                if self.MAX_ADS and (total_saved + total_updated) >= self.MAX_ADS:
-                    self.stdout.write("🔢 وصلنا للحد الأقصى المطلوب.")
-                    break
-
-                self.stdout.write(f"📄 جلب الإعلانات (from={current_from})...")
-                page_data = await self._fetch_search_page(client, current_from)
-
-                if not page_data:
-                    self.stdout.write(self.style.ERROR("🛑 فشل الجلب، إيقاف."))
-                    break
-
-                find_result = (
-                    (page_data.get("data") or {})
-                    .get("Search", {})
-                    .get("find", {})
-                )
-                if not find_result:
-                    self.stdout.write(self.style.ERROR(
-                        f"🛑 هيكل غير متوقع: {str(page_data)[:200]}"
-                    ))
-                    break
-
-                if grand_total is None:
-                    grand_total = find_result.get("total", 0)
-                    self.stdout.write(self.style.SUCCESS(
-                        f"📊 إجمالي إعلانات الموقع: {grand_total:,}"
-                    ))
-
-                ads_list = find_result.get("listings") or []
-                if not ads_list:
-                    self.stdout.write("✅ لا توجد إعلانات إضافية.")
-                    break
-
-                # ── المرحلة 1: حفظ البيانات الأساسية ──────────
-                new_ids: list[int] = []
-                for item in ads_list:
-                    ad_id = str(item.get("id") or "")
-                    if not ad_id:
-                        continue
-                    try:
-                        cat = self.get_category_info(item.get("category") or 0)
-                        # ✅ تم تعديل الاسم هنا ليصبح صحيحاً (aupdate_or_create)
-                        obj, created = await Property.objects.aupdate_or_create(
-                            external_id=ad_id,
-                            defaults={
-                                "title":            self.build_title(item),
-                                "property_type":    cat["type"],
-                                "price_display":    self.format_price(item.get("price")),
-                                "area":             self.format_area(item.get("area")),
-                                "rooms":            item.get("beds") or None,
-                                "bathrooms":        item.get("wc") or None,
-                                "livings":          item.get("livings") or None,
-                                "city":             self._city_map.get(item.get("city_id") or 0, ""),
-                                "district":         "",
-                                "purpose":          cat["purpose"],
-                                "link":             "",
-                                "advertiser_name":  "",
-                                "advertiser_phone": "",
-                                "description":      "",
-                            },
-                        )
-                        if created:
-                            total_saved += 1
-                            new_ids.append(int(ad_id))
-                            self.stdout.write(self.style.SUCCESS(
-                                f"  🆕 {obj.title} | {obj.price_display} ر.س"
-                            ))
-                        else:
-                            total_updated += 1
-                            if not obj.district or not await obj.images.aexists():
-                                new_ids.append(int(ad_id))
-
-                    except Exception as e:
-                        self.stdout.write(self.style.ERROR(f"  ❌ {ad_id}: {e}"))
-
-                    if self.MAX_ADS and (total_saved + total_updated) >= self.MAX_ADS:
-                        self.stdout.write("🔢 وصلنا للحد الأقصى المطلوب.")
-                        break
-
-                # ── المرحلة 2: إثراء تفاصيل الإعلان نصياً ───────
-                if new_ids:
-                    self.stdout.write(
-                        f"  🔍 جلب البيانات النصية والتفاصيل لـ {len(new_ids)} إعلان..."
-                    )
-                    for ad_id in new_ids:
-                        await self._enrich_listing(client, ad_id)
-                        await delay_between_details()
-
-                # ── Pagination ───────────────────────────────
-                current_from += self.PAGE_SIZE
-                if grand_total and current_from >= grand_total:
-                    self.stdout.write("✅ تم استيراد جميع الإعلانات المتاحة.")
-                    break
-
-                await delay_between_pages()
+            if self.MAX_ADS:
+                await self._sync_window(client, now - LOOKBACK, now)
+            else:
+                state, _ = await SyncState.objects.aget_or_create(task="aqar")
+                if await self._sync_new_listings(client, state, now):
+                    await self._continue_full_scan(client, state, now)
 
         self.stdout.write(self.style.SUCCESS(
-            f"\n🎉 اكتملت المزامنة بنجاح! محفوظ جديد: {total_saved} | محدّث: {total_updated}"
+            f"🎉 اكتملت الدورة: جديد {self.total_saved} | محدّث {self.total_updated}"
         ))
+
+    async def _sync_new_listings(self, client, state, now) -> bool:
+        """اللي نزل من آخر تشغيل، بيتسحب الأول عشان الجديد يوصل كل ساعة."""
+        start = state.checkpoint - OVERLAP if state.checkpoint else now - self.DAY
+        if not await self._sync_window(client, start, now):
+            return False
+        await SyncState.objects.filter(task="aqar").aupdate(checkpoint=now)
+        return True
+
+    async def _continue_full_scan(self, client, state, now):
+        """مراجعة آخر 30 يوم يوم بيوم، من الأحدث للأقدم، وبتكمل من مكان ما وقفت."""
+        if (
+            state.full_scan_cursor is None
+            and state.last_full_scan_at
+            and now - state.last_full_scan_at < self.FULL_SCAN_EVERY
+        ):
+            return
+
+        oldest = now - LOOKBACK
+        cursor = state.full_scan_cursor or now
+        while cursor > oldest:
+            start = max(oldest, cursor - self.DAY)
+            if not await self._sync_window(client, start, cursor):
+                self.stdout.write("⏸️ المراجعة هتكمل في التشغيل التالي.")
+                return
+            cursor = start
+            await SyncState.objects.filter(task="aqar").aupdate(full_scan_cursor=cursor)
+
+        await SyncState.objects.filter(task="aqar").aupdate(full_scan_cursor=None, last_full_scan_at=now)
+        self.stdout.write("✅ اكتملت مراجعة آخر 30 يوم.")
+
+    async def _sync_window(self, client, start, end) -> bool:
+        """كل إعلانات الفترة [start, end). بترجع True لو الفترة خلصت بالكامل."""
+        current_from = 0
+        while True:
+            if self._limit_reached():
+                self.stdout.write("🔢 وصلنا للحد الأقصى المطلوب.")
+                return False
+            if self._out_of_time():
+                self.stdout.write("⏱️ انتهت مدة التشغيل.")
+                return False
+
+            page_data = await self._fetch_search_page(client, current_from, start, end)
+            find_result = ((page_data or {}).get("data") or {}).get("Search", {}).get("find")
+            if not find_result:
+                self.failure = f"فشل جلب الإعلانات من عقار ({self.last_problem or 'رد فاضي من الموقع'})"
+                return False
+
+            ads_list = find_result.get("listings") or []
+            if not ads_list:
+                return True
+
+            # لو الموقع رجّع مدن تانية يبقى الفلتر مش شغال، فنقف بدل ما نلف على المملكة كلها
+            if any(item.get("city_id") != self._target_city_id for item in ads_list):
+                self.failure = f"الموقع رجّع إعلانات خارج {TARGET_CITY_NAME}، فلتر المدينة لا يعمل"
+                return False
+
+            self.stdout.write(
+                f"📄 {start:%m-%d %H:%M} → {end:%m-%d %H:%M}: "
+                f"{current_from}/{find_result.get('total', 0):,}"
+            )
+
+            # ── المرحلة 1: حفظ البيانات الأساسية ──────────
+            to_enrich: list[int] = []
+            for item in ads_list:
+                ad_id = str(item.get("id") or "")
+                if not ad_id:
+                    continue
+                try:
+                    if await self._save_listing(item, ad_id):
+                        to_enrich.append(int(ad_id))
+                except Exception as e:
+                    self.stdout.write(self.style.ERROR(f"  ❌ {ad_id}: {e}"))
+                if self._limit_reached():
+                    break
+
+            # ── المرحلة 2: إثراء تفاصيل الإعلان ───────
+            for ad_id in to_enrich:
+                await self._enrich_listing(client, ad_id)
+                await delay_between_details()
+
+            current_from += self.PAGE_SIZE
+            if current_from >= (find_result.get("total") or 0):
+                return True
+            await delay_between_pages()
+
+    async def _save_listing(self, item: dict, ad_id: str) -> bool:
+        """بتحفظ الإعلان وبترجع True لو محتاج يتجاب تفاصيله."""
+        cat = self.get_category_info(item.get("category") or 0)
+        changing_fields = {
+            "title":         self.build_title(item),
+            "property_type": cat["type"],
+            "purpose":       cat["purpose"],
+            "price_display": self.format_price(item.get("price")),
+            "area":          self.format_area(item.get("area")),
+            "rooms":         item.get("beds") or None,
+            "bathrooms":     item.get("wc") or None,
+            "livings":       item.get("livings") or None,
+            "rent_period":   AQAR_RENT_PERIODS.get(item.get("rent_period"), ""),
+            "license_number": item.get("ad_license_number") or None,
+            # ظهوره في البحث معناه إنه متاح، حتى لو الفحص كان حسبه منتهي
+            "is_active":     True,
+            "source_ended_at": None,
+        }
+        # التفاصيل (الحي والوصف والرابط) بتتملي من طلب منفصل، فمتتمسحش مع كل تحديث
+        obj, created = await Property.objects.aupdate_or_create(
+            external_id=ad_id,
+            defaults=changing_fields,
+            create_defaults={
+                **changing_fields,
+                "external_id":   ad_id,
+                "city":          self._city_map.get(item.get("city_id") or 0, ""),
+            },
+        )
+        if created:
+            self.total_saved += 1
+            self.stdout.write(self.style.SUCCESS(f"  🆕 {obj.title} | {obj.price_display} ر.س"))
+            return True
+        self.total_updated += 1
+        needs_images = "images" not in obj.staff_edited_fields and not await obj.images.aexists()
+        # الإعلانات القديمة بتتحفظ من غير اسم الشخص، فبتكمل لما البحث يوصلها.
+        needs_person = not obj.agent_name and "agent_name" not in obj.staff_edited_fields
+        return not obj.district or needs_images or needs_person
 
     # ──────────────────────────────────────────────────
     # إثراء إعلان واحد (تفاصيل نصية)
@@ -463,7 +476,7 @@ class Command(BaseCommand):
         content = listing.get("content") or ""
         extra_unit  = listing.get("extra_unit") or []
 
-        advertiser_name = (user.get("company_name") or user.get("name") or "").strip()
+        advertiser_name, person_name = advertiser_names(user)
         district_name   = (
             self.extract_district_from_uri(uri)
             or self.extract_district_from_content(content)
@@ -476,19 +489,27 @@ class Command(BaseCommand):
             features_str = str(extra_unit) if extra_unit else None
 
         try:
-            await Property.objects.filter(external_id=str(ad_id)).aupdate(
-                link=self.build_link(uri, ad_id),
-                description=content,
-                advertiser_name=advertiser_name,
-                advertiser_phone=self.format_phone(user.get("phone")),
-                district=district_name,
-                street=street_name,
-                area=self.format_area(listing.get("area")),
-                features=features_str,
-                rooms=listing.get("beds") or None,
-                bathrooms=listing.get("wc") or None,
-                livings=listing.get("livings") or None,
+            details = {
+                "link":             self.build_link(uri, ad_id),
+                "description":      content,
+                "advertiser_name":  advertiser_name,
+                "advertiser_phone": self.format_phone(user.get("phone")),
+                **({"agent_name": person_name[:200]} if person_name else {}),
+                "district":         district_name,
+                "street":           street_name,
+                "area":             self.format_area(listing.get("area")),
+                "features":         features_str,
+                "rooms":            listing.get("beds") or None,
+                "bathrooms":        listing.get("wc") or None,
+                "livings":          listing.get("livings") or None,
                 **({"city": listing.get("city")} if listing.get("city") else {}),
+            }
+            rows = Property.objects.filter(external_id=str(ad_id))
+            # اللي صححه موظف بإيده ما يتكتبش فوقه
+            edited = await rows.values_list("staff_edited_fields", flat=True).afirst() or []
+            await rows.aupdate(
+                matched_at=None,  # الحي اتعرف دلوقتي، فيدخل المطابقة
+                **{field: value for field, value in details.items() if field not in edited},
             )
             self.stdout.write(f"    📎 #{ad_id} | تم تحديث التفاصيل النصية بنجاح.")
 
@@ -507,12 +528,12 @@ class Command(BaseCommand):
         except Property.DoesNotExist:
             return
 
-        if await prop.images.aexists():
-            return  # عنده صور مربوطة بالفعل من مزامنة سابقة، متكررش التحميل
+        # عنده صور من مزامنة سابقة، أو موظف ظبط صوره بنفسه
+        if "images" in prop.staff_edited_fields or await prop.images.aexists():
+            return
 
-        # images.aqar.fm يرفض الطلبات بدون User-Agent/Referer شبيهين بالمتصفح بخطأ 403
         img_headers = {
-            "user-agent": self._session_hdrs.get("user-agent") or "Mozilla/5.0",
+            "user-agent": AQAR_USER_AGENT,
             "referer":    "https://sa.aqar.fm/",
             "accept":     "image/webp,image/*,*/*;q=0.8",
         }
@@ -527,6 +548,7 @@ class Command(BaseCommand):
                         property=prop,
                         image=ContentFile(img_res.content, name=filename),
                     )
+                await delay_micro()
             except Exception:
                 pass  # تجاوز أخطاء الصور الفردية لمواصلة عمل السكريبت بسلام
 
@@ -548,7 +570,14 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.WARNING(f"⏳ حد الطلبات (429) — انتظار {wait:.0f}s..."))
                     await asyncio.sleep(wait)
                     return await self._gql_post(client, query, variables, retry + 1)
+                self.last_problem = "HTTP 429 بعد 5 محاولات"
                 return None
+            # A server hiccup shouldn't end an hour's run. A refusal like 403 is not retried.
+            if resp.status_code in TRANSIENT_STATUS and retry < 3:
+                wait = _gaussian_delay(mean=10.0, std=2.0, min_val=5.0, max_val=20.0)
+                self.stdout.write(self.style.WARNING(f"⚠️ HTTP {resp.status_code} — إعادة بعد {wait:.0f}ث"))
+                await asyncio.sleep(wait)
+                return await self._gql_post(client, query, variables, retry + 1)
             return self._parse_response(resp, retry)
         except httpx.TimeoutException:
             if retry < 3:
@@ -556,16 +585,30 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING(f"⏱️ انتهاء المهلة — إعادة محاولة بعد {wait:.1f}s..."))
                 await asyncio.sleep(wait)
                 return await self._gql_post(client, query, variables, retry + 1)
+            self.last_problem = "انتهاء المهلة 4 مرات"
+            return None
+        except httpx.TransportError as e:
+            if retry < 3:
+                wait = _gaussian_delay(mean=10.0, std=2.0, min_val=5.0, max_val=20.0)
+                self.stdout.write(self.style.WARNING(f"🌐 {type(e).__name__} — إعادة بعد {wait:.0f}ث"))
+                await asyncio.sleep(wait)
+                return await self._gql_post(client, query, variables, retry + 1)
+            self.last_problem = f"انقطع الاتصال: {type(e).__name__}"
             return None
         except Exception as e:
             self.stdout.write(self.style.ERROR(f"🌐 {e}"))
+            self.last_problem = type(e).__name__
             return None
 
-    async def _fetch_search_page(self, client, from_offset, retry=0):
+    async def _fetch_search_page(self, client, from_offset, start, end):
+        self.last_problem = None
+        where = (
+            f"city_id: {{eq: {int(self._target_city_id)}}}, "
+            f"create_time: {{gte: {int(start.timestamp())}, lt: {int(end.timestamp())}}}"
+        )
         return await self._gql_post(
-            client, SEARCH_QUERY,
+            client, SEARCH_QUERY.replace("__WHERE__", where),
             {"size": self.PAGE_SIZE, "from": from_offset},
-            retry,
         )
 
     async def _fetch_detail(self, client, ad_id: int, retry=0):
@@ -579,21 +622,25 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR(
                     f"⚠️ الرد ليس JSON ({ct}): {resp.text[:150]!r}"
                 ))
+                self.last_problem = f"الرد مش JSON: {ct[:40]}"
                 return None
             try:
                 body = resp.json()
             except Exception as e:
                 self.stdout.write(self.style.ERROR(f"❌ JSON: {e}"))
+                self.last_problem = "JSON غير صالح"
                 return None
             if body.get("errors"):
                 for err in body["errors"]:
                     self.stdout.write(self.style.ERROR(
                         f"❌ GraphQL: {err.get('message', err)}"
                     ))
+                self.last_problem = f"GraphQL: {str(body['errors'][0].get('message', ''))[:120]}"
                 return None
             return body
 
         self.stdout.write(self.style.ERROR(
             f"🚫 HTTP {resp.status_code}: {resp.text[:150]!r}"
         ))
+        self.last_problem = f"HTTP {resp.status_code}"
         return None

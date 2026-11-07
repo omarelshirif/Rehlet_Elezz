@@ -1,0 +1,15 @@
+[Unit]
+Description=Rehlet Elezz website (Next.js)
+After=network.target rehlet-backend.service
+
+[Service]
+User=rehlet
+WorkingDirectory=/opt/rehlet/app/frontend
+EnvironmentFile=/opt/rehlet/app/frontend/.env.production
+Environment=NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,9 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
 import type { PropertyDetail } from "@/lib/types";
 import ImageGallery from "@/components/ImageGallery";
+import PropertyPrice from "@/components/PropertyPrice";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +31,8 @@ const specRows = (property: PropertyDetail) =>
     ["جوال المالك", property.owner?.phone],
     ["اسم المعلن", property.advertiser_name],
     ["جوال المعلن", property.advertiser_phone],
-    ["اسم الوسيط", property.agent_name],
-    ["جوال الوسيط", property.agent_phone],
+    ["اسم الشخص المسؤول", property.agent_name],
+    ["جوال الشخص المسؤول", property.agent_phone],
   ].filter(([, v]) => v !== null && v !== undefined && v !== "");
 
 export default async function EmployeePropertyDetailPage({
@@ -47,6 +49,8 @@ export default async function EmployeePropertyDetailPage({
     throw err;
   }
 
+  const sourceLink = property.link?.startsWith("http") ? property.link : null;
+
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
@@ -54,17 +58,46 @@ export default async function EmployeePropertyDetailPage({
           <ImageGallery images={property.images} title={property.title} />
 
           <div className="mt-8">
-            <h1 className="text-2xl md:text-3xl font-black text-navy">
-              {property.title}
-            </h1>
-            <p className="text-3xl font-black text-navy mt-4">
-              {property.price_display}
-              <span className="text-base font-bold text-slate-400"> ريال</span>
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <h1 className="text-2xl md:text-3xl font-bold text-navy">
+                {property.title}
+              </h1>
+              <div className="flex items-center gap-2 flex-wrap">
+                {sourceLink && (
+                  <a
+                    href={sourceLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-lg font-medium border-2 border-navy text-navy hover:bg-slate-100 transition"
+                  >
+                    فتح الإعلان الأصلي
+                  </a>
+                )}
+                <Link
+                  href={`/employee/properties/${property.id}/edit`}
+                  className="px-4 py-2 rounded-lg font-medium bg-navy text-white hover:bg-slate-800 transition"
+                >
+                  تعديل
+                </Link>
+              </div>
+            </div>
+            {property.manager_name && (
+              <p className="text-slate-500 text-sm font-medium mt-1">
+                الموظف المسؤول: {property.manager_name}
+              </p>
+            )}
+            {property.is_active === false && (
+              <p className="bg-red-50 text-red-600 text-sm font-medium rounded-lg px-3 py-2 mt-2">
+                انتهى هذا الإعلان عند المصدر، ولم يعد ظاهرًا لزوار الموقع.
+              </p>
+            )}
+            <p className="text-2xl font-bold text-navy mt-4">
+              <PropertyPrice price={property.price_display} period={property.price_period} />
             </p>
 
             {property.description && (
               <div className="mt-6">
-                <h2 className="font-black text-lg text-navy mb-2">الوصف</h2>
+                <h2 className="font-bold text-lg text-navy mb-2">الوصف</h2>
                 <p className="text-slate-700 leading-relaxed whitespace-pre-line">
                   {property.description}
                 </p>
@@ -74,13 +107,13 @@ export default async function EmployeePropertyDetailPage({
         </div>
 
         <aside className="lg:col-span-1">
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-md p-5">
-            <h2 className="font-black text-lg text-navy mb-3">تفاصيل العقار</h2>
+          <div className="bg-white rounded-xl border border-line shadow-sm p-5">
+            <h2 className="font-bold text-lg text-navy mb-3">تفاصيل العقار</h2>
             <dl className="grid grid-cols-1 gap-3">
               {specRows(property).map(([label, value]) => (
                 <div key={label as string} className="flex justify-between border-b border-slate-50 pb-2">
-                  <dt className="text-xs font-bold text-slate-400">{label}</dt>
-                  <dd className="font-bold text-slate-800 text-sm">{value}</dd>
+                  <dt className="text-xs font-medium text-slate-400">{label}</dt>
+                  <dd dir="auto" className="font-medium text-slate-800 text-sm">{value}</dd>
                 </div>
               ))}
             </dl>

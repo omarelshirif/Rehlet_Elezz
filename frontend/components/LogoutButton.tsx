@@ -26,7 +26,7 @@ export default function LogoutButton({
       disabled={isPending}
       className={
         className ||
-        "text-red-400 font-bold hover:text-red-300 bg-transparent border-none cursor-pointer text-sm disabled:opacity-50"
+        "text-red-400 font-medium hover:text-red-300 bg-transparent border-none cursor-pointer text-sm disabled:opacity-50"
       }
     >
       {isPending ? "جارِ الخروج..." : "خروج"}

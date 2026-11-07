@@ -1,0 +1,73 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import Pagination from "@/components/Pagination";
+import PropertyCard from "@/components/PropertyCard";
+import { accountFetch, accountListFetch, ApiServerError, getFavoriteIds } from "@/lib/api-server";
+import type { MyRequest, Paginated, PropertyListItem } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export default async function MyRequestMatchesPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const { id } = await params;
+  const sp = await searchParams;
+  const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
+
+  let request: MyRequest;
+  try {
+    request = await accountFetch<MyRequest>(`/me/requests/${id}/`);
+  } catch (err) {
+    if (err instanceof ApiServerError && err.status === 404) notFound();
+    throw err;
+  }
+
+  const [data, favoriteIds] = await Promise.all([
+    accountListFetch<Paginated<PropertyListItem>>(
+      `/me/requests/${id}/matches/?page=${page}`,
+      page,
+      `/account/requests/${id}`,
+      sp
+    ),
+    getFavoriteIds(),
+  ]);
+
+  return (
+    <>
+      <Link href="/account/requests" className="text-sm font-medium text-slate-500 hover:text-navy">
+        → طلباتي
+      </Link>
+      <h2 className="text-xl font-bold text-navy mt-3 mb-1">
+        عقارات مناسبة لطلبك: {request.request_type} - {request.property_type}
+      </h2>
+      <p className="text-sm text-slate-500 font-normal mb-6">
+        {[request.district, request.city].filter(Boolean).join(" - ")}
+      </p>
+
+      {data.results.length === 0 ? (
+        <p className="text-center text-slate-400 font-medium py-16">لا توجد عقارات مناسبة حتى الآن</p>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          {data.results.map((property) => (
+            <PropertyCard
+              key={property.id}
+              property={property}
+              favorite={{ loggedIn: true, saved: favoriteIds?.includes(property.id) ?? false }}
+            />
+          ))}
+        </div>
+      )}
+
+      <Pagination
+        page={page}
+        hasNext={Boolean(data.next)}
+        hasPrevious={Boolean(data.previous)}
+        searchParams={{}}
+      />
+    </>
+  );
+}

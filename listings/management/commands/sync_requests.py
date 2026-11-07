@@ -1,8 +1,13 @@
 import asyncio
 import random
 import httpx
-from django.core.management.base import BaseCommand
-from listings.models import PropertyRequest, Customer
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+from listings.models import PropertyRequest, Customer, SyncState
+from listings.phones import normalize_phone
+from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
+from listings.sync_runner import parse_api_datetime, recent_cutoff
 
 
 USER_AGENTS = [
@@ -63,7 +68,7 @@ async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
 class Command(BaseCommand):
     help = 'مزامنة الطلبات من DealApp'
 
-    TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTA4OTg3NjFkOTgzMGRiNjIyMmY0Y2IiLCJyb2xlIjoiQ0xJRU5UIiwic3RhdHVzIjoiQUNUSVZFIiwicGhvbmUiOiIrOTY2NTM4NTQ0MjY3IiwibmFtZSI6Ik1vaGFtZWQiLCJpYXQiOjE3Nzg5NDg5OTZ9.DEZWuu6hyttQctBgSW0UEk4QfJZxkCK2h_i86Ol-bIk"
+    TOKEN = settings.DEALAPP_TOKEN
 
     PURPOSE_MAP = {"BUY": "للبيع", "RENT": "للإيجار"}
 
@@ -74,14 +79,29 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        asyncio.run(self.fetch_and_sync(limit=options.get("limit")))
+        if not self.TOKEN:
+            raise CommandError("DEALAPP_TOKEN غير مضبوط في ملف .env")
+        limit = options.get("limit")
+        self.failure = None
+        self.item_errors = False
+        started = timezone.now()
+        state, _ = SyncState.objects.get_or_create(task="requests")
+        asyncio.run(self.fetch_and_sync(cutoff=recent_cutoff(state, started), limit=limit))
+        if self.failure:
+            raise CommandError(self.failure)
+        if self.item_errors:
+            self.stdout.write(self.style.WARNING("⚠️ بعض العناصر فشلت، وسيُعاد فحصها في التشغيل التالي."))
+        elif limit is None:
+            SyncState.objects.filter(task="requests").update(checkpoint=started)
 
-    async def fetch_and_sync(self, limit=None):
+    async def fetch_and_sync(self, cutoff, limit=None):
         total_saved   = 0
         total_updated = 0
         normal_page   = 1
         serious_page  = 1
         limit_reached = False
+
+        self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             while True:
@@ -89,7 +109,7 @@ class Command(BaseCommand):
                 data = await self.safe_fetch(client, normal_page, serious_page)
 
                 if not data:
-                    self.stdout.write(self.style.ERROR("🛑 فشل في جلب البيانات، إيقاف."))
+                    self.failure = "فشل في جلب الطلبات من ديل أب"
                     break
 
                 requests_list = data.get("data", [])
@@ -97,30 +117,47 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.WARNING("⚠️ لا توجد طلبات أخرى."))
                     break
 
-                for item in requests_list:
+                # الطلبات مرتبة من الأحدث، فأول صفحة كلها أقدم من المطلوب معناها خلصنا
+                created_dates = [parse_api_datetime(i.get("createdAt")) for i in requests_list]
+                if all(d is not None and d < cutoff for d in created_dates):
+                    self.stdout.write("✅ وصلنا لطلبات أقدم من المطلوب.")
+                    break
+
+                for item, created_date in zip(requests_list, created_dates):
+                    if created_date is not None and created_date < cutoff:
+                        continue
+
                     ad_id = item.get("_id")
                     if not ad_id:
                         continue
 
                     try:
+                        # حماية إضافية: تخطي أي طلب خارج المدينة المستهدفة قبل حفظ بيانات العميل
+                        if not is_target_city((item.get("city") or {}).get("name_ar")):
+                            continue
+
                         # ===== 1. بيانات العميل =====
                         client_info = item.get("client", {})
                         if not client_info:
                             continue
 
-                        phone = str(client_info.get("phone") or client_info.get("id") or "").strip()
-                        name  = str(client_info.get("name") or "عميل غير معروف").strip()
+                        name = str(client_info.get("name") or "عميل غير معروف").strip()
 
-                        if not phone:
-                            self.stdout.write(self.style.WARNING(f"⚠️ طلب {ad_id} بدون رقم هاتف، تم التخطي."))
+                        # ديل أب بيخفي رقم العميل (بيرجّع "0")، فمعرّف العميل هو اللي بيميّزه
+                        client_id = str(client_info.get("id") or client_info.get("_id") or "").strip()
+                        phone = normalize_phone(client_info.get("phone"))
+                        if not phone and not client_id:
+                            self.stdout.write(self.style.WARNING(f"⚠️ طلب {ad_id} بدون بيانات عميل، تم التخطي."))
                             continue
 
-                        customer, _ = await Customer.objects.aupdate_or_create(
-                            phone=phone,
+                        lookup = {"phone": phone} if phone else {"external_id": client_id}
+                        customer, _ = await Customer.objects.aget_or_create(
+                            **lookup,
                             defaults={
                                 'name':          name,
-                                'customer_type': 'buyer'
-                            }
+                                'customer_type': 'buyer',
+                                **({'external_id': client_id} if phone and client_id else {}),
+                            },
                         )
 
                         # ===== 2. نوع العقار والغرض =====
@@ -184,6 +221,8 @@ class Command(BaseCommand):
                                 'min_price':     min_price_val,
                                 'max_price':     max_price_val,
                                 'link':          link,
+                                'region':        'منطقة الرياض',
+                                'is_agency_request': False,
                             }
                         )
 
@@ -201,6 +240,7 @@ class Command(BaseCommand):
 
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في الطلب {ad_id}: {e}"))
+                        self.item_errors = True
 
                 if limit_reached:
                     break
@@ -224,6 +264,7 @@ class Command(BaseCommand):
             "mixRequests": "true",
             "normalPage":  normal_page,
             "seriousPage": serious_page,
+            "city":        DEALAPP_TARGET_CITY_ID,
         }
         headers = get_random_headers(self.TOKEN)
 

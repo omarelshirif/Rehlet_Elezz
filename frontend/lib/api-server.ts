@@ -58,6 +58,7 @@ async function refreshAccessToken(): Promise<string | null> {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
+      secure: process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "false",
     });
   } catch {
     // Called from a Server Component render — cookie mutation isn't
@@ -127,7 +128,7 @@ export async function apiServerFetch<T>(
 }
 
 /**
- * Like apiServerFetch, but redirects to /login on 401/403 instead of
+ * Like apiServerFetch, but redirects on 401 (to /login) and 403 (to /) instead of
  * throwing. Intended for Server Components that render employee pages.
  */
 export async function employeeFetch<T>(
@@ -137,14 +138,38 @@ export async function employeeFetch<T>(
   try {
     return await apiServerFetch<T>(path, init);
   } catch (err) {
-    if (err instanceof ApiServerError && (err.status === 401 || err.status === 403)) {
-      redirect("/login");
-    }
+    if (err instanceof ApiServerError && err.status === 401) redirect("/login");
+    // Signed in, but not an employee: the login page would only send them in circles.
+    if (err instanceof ApiServerError && err.status === 403) redirect("/");
     throw err;
   }
 }
 
 /** Raw (non-JSON) authenticated fetch, for piping the streaming sync endpoint. */
+/**
+ * employeeFetch for a paged list. Lists shrink as listings end, so a saved page
+ * number can stop existing: that goes to the first page instead of an error page.
+ */
+export async function employeeListFetch<T>(
+  path: string,
+  page: number,
+  listUrl: string,
+  searchParams: Record<string, string | undefined>
+): Promise<T> {
+  try {
+    return await employeeFetch<T>(path);
+  } catch (err) {
+    if (err instanceof ApiServerError && err.status === 404 && page > 1) {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(searchParams)) {
+        if (value && key !== "page") params.set(key, value);
+      }
+      redirect(params.size ? `${listUrl}?${params.toString()}` : listUrl);
+    }
+    throw err;
+  }
+}
+
 export async function apiServerFetchRaw(
   path: string,
   init: RequestInit = {}
@@ -170,12 +195,56 @@ export async function apiServerFetchRaw(
   return res;
 }
 
+/**
+ * Forwards an employee edit or delete to Django, passing its status and errors back.
+ * NextResponse is passed in because this module is shared with Server Components.
+ */
+export async function proxyEmployeeWrite(
+  Response: typeof import("next/server").NextResponse,
+  path: string,
+  method: "PATCH" | "DELETE" | "POST",
+  body?: string
+): Promise<Response> {
+  try {
+    const data = await apiServerFetch(path, { method, body });
+    if (method !== "PATCH") return new Response(null, { status: 204 });
+    return Response.json(data);
+  } catch (err) {
+    if (err instanceof ApiServerError) {
+      return Response.json(err.data ?? { detail: err.message }, { status: err.status });
+    }
+    return Response.json({ detail: "خطأ غير متوقع" }, { status: 500 });
+  }
+}
+
+// Account pages need the same handling as employee pages; Django scopes the data to the user.
+export const accountFetch = employeeFetch;
+export const accountListFetch = employeeListFetch;
+export const proxyAccountWrite = proxyEmployeeWrite;
+
+/** Which listings the user saved, or null for a visitor. */
+export async function getFavoriteIds(): Promise<number[] | null> {
+  if (!(await hasSessionCookies())) return null;
+  try {
+    const data = await apiServerFetch<{ ids: number[] }>("/me/favorites/ids/");
+    return data.ids;
+  } catch {
+    return null;
+  }
+}
+
 /** Cheap server-side check for whether any session cookies are present. */
 export async function hasSessionCookies(): Promise<boolean> {
   const cookieStore = await cookies();
   return Boolean(
     cookieStore.get(ACCESS_COOKIE)?.value || cookieStore.get(REFRESH_COOKIE)?.value
   );
+}
+
+/** Only for choosing what to show: Django still decides who gets staff data. */
+export async function isStoredStaff(): Promise<boolean> {
+  const cookieStore = await cookies();
+  return cookieStore.get("is_staff")?.value === "true";
 }
 
 export async function getStoredUsername(): Promise<string | null> {

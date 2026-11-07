@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-export default function LoginPage() {
+export default function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ password_changed?: string }>;
+}) {
+  const { password_changed: passwordChanged } = use(searchParams);
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -41,13 +46,18 @@ export default function LoginPage() {
 
   return (
     <div className="container mx-auto px-4 py-16">
-      <div className="max-w-md mx-auto bg-white rounded-2xl shadow-md border border-slate-100 p-8">
-        <h1 className="text-2xl font-black text-navy mb-6 text-center">
+      <div className="max-w-md mx-auto bg-white rounded-xl shadow-sm border border-line p-8">
+        <h1 className="text-2xl font-bold text-navy mb-6 text-center">
           تسجيل الدخول
         </h1>
+        {passwordChanged && (
+          <p className="bg-green-50 border border-green-200 text-green-700 rounded-lg p-3 font-medium text-sm text-center mb-4">
+            تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.
+          </p>
+        )}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="block text-sm font-bold text-slate-600 mb-1">
+            <label className="block text-sm font-medium text-slate-600 mb-1">
               اسم المستخدم
             </label>
             <input
@@ -55,11 +65,11 @@ export default function LoginPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
             />
           </div>
           <div>
-            <label className="block text-sm font-bold text-slate-600 mb-1">
+            <label className="block text-sm font-medium text-slate-600 mb-1">
               كلمة المرور
             </label>
             <input
@@ -67,24 +77,24 @@ export default function LoginPage() {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
             />
           </div>
 
-          {error && <p className="text-red-600 font-bold text-sm">{error}</p>}
+          {error && <p className="text-red-600 font-medium text-sm">{error}</p>}
 
           <button
             type="submit"
             disabled={loading}
-            className="bg-navy text-white font-black rounded-xl py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
+            className="bg-navy text-white font-bold rounded-lg py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
           >
             {loading ? "جارِ الدخول..." : "دخول"}
           </button>
         </form>
 
-        <p className="text-center text-sm text-slate-500 font-medium mt-6">
+        <p className="text-center text-sm text-slate-500 font-normal mt-6">
           ليس لديك حساب؟{" "}
-          <Link href="/register" className="text-navy font-bold underline">
+          <Link href="/register" className="text-navy font-medium underline">
             إنشاء حساب جديد
           </Link>
         </p>
