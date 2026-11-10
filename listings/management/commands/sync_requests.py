@@ -1,5 +1,7 @@
 import asyncio
 import random
+from collections import Counter
+
 import httpx
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -7,7 +9,7 @@ from django.utils import timezone
 from listings.models import PropertyRequest, Customer, SyncState
 from listings.phones import normalize_phone
 from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
-from listings.sync_runner import parse_api_datetime, recent_cutoff
+from listings.sync_runner import describe_item_errors, error_kind, parse_api_datetime, recent_cutoff
 
 
 USER_AGENTS = [
@@ -78,19 +80,28 @@ class Command(BaseCommand):
             help="أقصى عدد طلبات يتم سحبها (افتراضيًا بدون حد أقصى)",
         )
 
+    def _item_errors_note(self):
+        return f"فشل {sum(self.item_errors.values())} طلب ({describe_item_errors(self.item_errors)})"
+
+    def final_failure(self):
+        """The run's failure, with any requests that already failed before it."""
+        return f"{self.failure} | {self._item_errors_note()}" if self.item_errors else self.failure
+
     def handle(self, *args, **options):
         if not self.TOKEN:
             raise CommandError("DEALAPP_TOKEN غير مضبوط في ملف .env")
         limit = options.get("limit")
         self.failure = None
-        self.item_errors = False
+        self.item_errors = Counter()
         started = timezone.now()
         state, _ = SyncState.objects.get_or_create(task="requests")
         asyncio.run(self.fetch_and_sync(cutoff=recent_cutoff(state, started), limit=limit))
         if self.failure:
-            raise CommandError(self.failure)
+            raise CommandError(self.final_failure())
         if self.item_errors:
-            self.stdout.write(self.style.WARNING("⚠️ بعض العناصر فشلت، وسيُعاد فحصها في التشغيل التالي."))
+            self.stdout.write(self.style.WARNING(
+                f"⚠️ {self._item_errors_note()}، وسيُعاد فحصها في التشغيل التالي."
+            ))
         elif limit is None:
             SyncState.objects.filter(task="requests").update(checkpoint=started)
 
@@ -240,7 +251,7 @@ class Command(BaseCommand):
 
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في الطلب {ad_id}: {e}"))
-                        self.item_errors = True
+                        self.item_errors[error_kind(e)] += 1
 
                 if limit_reached:
                     break

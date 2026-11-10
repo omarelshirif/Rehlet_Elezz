@@ -251,7 +251,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from listings.models import Property, PropertyImage, SyncState
 from listings.phones import normalize_phone
-from listings.sync_runner import LOOKBACK, parse_api_datetime, recent_cutoff
+from listings.sync_runner import LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff
 from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
 
 USER_AGENTS = [
@@ -310,11 +310,6 @@ async def fetch_detail(client, url, headers):
         wait = random.uniform(30.0, 60.0)
     await asyncio.sleep(wait)
     return await client.get(url, headers=headers)
-
-
-def describe_item_errors(errors: Counter) -> str:
-    """e.g. "HTTP 429: 100، ValueError: 5": what went wrong, most common first."""
-    return "، ".join(f"{kind}: {count}" for kind, count in errors.most_common())
 
 
 def responsible_contact(rega_data: dict) -> dict:
@@ -559,7 +554,7 @@ class Command(BaseCommand):
                                 self.item_errors[f"HTTP {detail_resp.status_code}"] += 1
                         except Exception as e:
                             self.stdout.write(self.style.ERROR(f"   ❌ خطأ داخل البلوك {ad_id}: {e}"))
-                            self.item_errors[type(e).__name__] += 1
+                            self.item_errors[error_kind(e)] += 1
 
                     if limit_reached:
                         break

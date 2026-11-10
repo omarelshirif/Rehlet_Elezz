@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.core.management import call_command
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.models import Q
 from django.utils import timezone
 
@@ -25,6 +25,20 @@ LOOKBACK = timedelta(days=30)
 OVERLAP = timedelta(hours=1)
 # A run marked "running" for this long belongs to a process that died.
 STALE_RUN = timedelta(hours=24)
+
+
+def describe_item_errors(errors) -> str:
+    """e.g. "HTTP 429: 100، ValueError: 5": what went wrong, most common first."""
+    return "، ".join(f"{kind}: {count}" for kind, count in errors.most_common())
+
+
+def error_kind(error) -> str:
+    """How one failed item is counted. Database errors keep their short message, such as
+    "database is locked", because the type alone doesn't say what to fix; SQLite's
+    messages name tables and columns, never the values being saved."""
+    if isinstance(error, DatabaseError):
+        return f"{type(error).__name__} ({str(error)[:60]})"
+    return type(error).__name__
 
 
 def recent_cutoff(state, now):
