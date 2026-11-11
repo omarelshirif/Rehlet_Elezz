@@ -251,7 +251,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from listings.models import Property, PropertyImage, SyncState
 from listings.phones import normalize_phone
-from listings.sync_runner import LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff
+from listings.sync_runner import (
+    LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
+)
 from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
 
 USER_AGENTS = [
@@ -321,6 +323,15 @@ def responsible_contact(rega_data: dict) -> dict:
         **({"agent_name": name[:200]} if name else {}),
         **({"agent_phone": phone} if phone else {}),
     }
+
+
+def listing_date(*sources: dict) -> dict:
+    """When DealApp says the ad was posted. A missing date leaves what's stored alone."""
+    for source in sources:
+        listed = source_datetime(source.get("createdAt"))
+        if listed:
+            return {"listed_at": listed}
+    return {}
 
 
 class Command(BaseCommand):
@@ -499,6 +510,7 @@ class Command(BaseCommand):
                                         'plan_number':   rega_data.get("planNumber") or None,
                                         'source_ended_at': None,
                                         **responsible_contact(rega_data),
+                                        **listing_date(ad_details, item),
                                     }
                                 )
 

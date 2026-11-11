@@ -4,12 +4,12 @@ import threading
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum, Value
+from django.db.models.functions import Coalesce, NullIf
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -25,6 +25,8 @@ from listings.matcher import refresh_latest_match, visible_match_q
 from listings.models import Customer, Inquiry, Property, PropertyImage, PropertyMatch, PropertyRequest, SyncState
 from listings.sync_runner import TASK_COMMANDS, claim_task, run_claimed_task
 
+from .match_filters import filter_match_list, is_filtered, match_filter_options
+from .pagination import NumberedPagination, sort_by
 from .permissions import IsStaff
 from .serializers import (
     CustomerSerializer,
@@ -240,6 +242,37 @@ class LogoutAPIView(APIView):
 # Employee (staff-only)
 # ---------------------------------------------------------------------------
 
+# What each staff list can be sorted by (?sort=name or -name). A synced row the source
+# hasn't dated yet sorts by the day it was added, the date the page shows for it.
+REQUEST_DATE = Coalesce('requested_at', 'created_at')
+REQUEST_COLUMNS = {
+    'date': REQUEST_DATE,
+    'customer': 'customer__name',
+    'type': 'request_type',
+    'category': Coalesce(NullIf('property_category', Value('')), 'property_type'),
+    'district': 'district',
+}
+REQUEST_SORTS = {
+    **REQUEST_COLUMNS,
+    'purpose': 'purpose',
+    'price': Coalesce('max_price', 'min_price'),
+    'assigned': Coalesce(NullIf('assigned_to__first_name', Value('')), 'assigned_to__username'),
+}
+MATCH_LIST_SORTS = {**REQUEST_COLUMNS, 'score': ['best_match_score', 'latest_match_at'], 'count': 'visible_matches'}
+PROPERTY_SORTS = {
+    'added': 'id',
+    'date': Coalesce('listed_at', 'created_at'),
+    'price': 'price_value',
+    'area': 'area',
+}
+REQUEST_MATCH_SORTS = {
+    'score': 'match_score',
+    'date': Coalesce('property__listed_at', 'property__created_at'),
+    'price': 'property__price_value',
+    'area': 'property__area',
+}
+
+
 class EmployeeDashboardAPIView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
@@ -264,8 +297,8 @@ class EmployeeRequestsAPIView(generics.ListCreateAPIView):
         queryset = (
             PropertyRequest.objects.filter(hidden_by_staff=hidden)
             .select_related('customer', 'assigned_to')
-            .order_by('-created_at')
         )
+        queryset = sort_by(queryset, self.request, REQUEST_SORTS, '-date')
         query = self.request.query_params.get('q')
         if query:
             queryset = queryset.filter(
@@ -383,8 +416,8 @@ class EmployeePropertiesAPIView(generics.ListCreateAPIView):
             Property.objects.filter(hidden_by_staff=hidden)
             .select_related('manager')
             .prefetch_related('images')
-            .order_by('-id')
         )
+        queryset = sort_by(queryset, self.request, PROPERTY_SORTS, '-added')
         query = self.request.query_params.get('q')
         if query:
             queryset = queryset.filter(
@@ -470,7 +503,7 @@ class EmployeePropertyImageDetailAPIView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class MatchListPagination(PageNumberPagination):
+class MatchListPagination(NumberedPagination):
     page_size = 25
 
 
@@ -481,10 +514,10 @@ class EmployeeSmartMatchesAPIView(APIView):
     def get(self, request):
         # Best uncontacted match first. Stored values, so the cost is this page and not
         # every match there is.
-        requests_with_matches = (
-            PropertyRequest.objects.filter(is_active=True, latest_match_at__isnull=False)
-            .select_related('customer', 'assigned_to')
-            .order_by('-best_match_score', '-latest_match_at', '-id')
+        listed = PropertyRequest.objects.filter(is_active=True, latest_match_at__isnull=False)
+        filtered = filter_match_list(listed, request.query_params)
+        requests_with_matches = sort_by(
+            filtered.select_related('customer', 'assigned_to'), request, MATCH_LIST_SORTS, '-score'
         )
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(requests_with_matches, request, view=self)
@@ -508,11 +541,13 @@ class EmployeeSmartMatchesAPIView(APIView):
             item.new_matches = row.get('new', 0)
 
         return Response({
-            'count': paginator.page.paginator.count,
-            'next': paginator.get_next_link(),
-            'previous': paginator.get_previous_link(),
+            **paginator.page_details(),
             'matches': SmartMatchRequestSerializer(page, many=True).data,
-            'total_matches_found': _visible_match_total(),
+            'total_matches_found': (
+                filtered.aggregate(total=Sum('visible_matches'))['total'] or 0
+                if is_filtered(request.query_params) else _visible_match_total()
+            ),
+            'filter_options': match_filter_options(listed),
         })
 
 
@@ -522,8 +557,18 @@ class EmployeeAlertsAPIView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
     def get(self, request):
+        since = timezone.now() - NEW_MATCH_WINDOW
         return Response({
             'new_matches': _cached_count('new_matches', new_matches),
+            'new_requests': _cached_count(
+                'new_requests', lambda: PropertyRequest.objects.filter(is_active=True, created_at__gte=since)
+            ),
+            'new_properties': _cached_count(
+                'new_properties', lambda: Property.objects.filter(is_active=True, created_at__gte=since)
+            ),
+            'new_customers': _cached_count('new_customers', lambda: Customer.objects.filter(created_at__gte=since)),
+            # Waiting for a reply however old, since each one is a customer asking.
+            'new_inquiries': Inquiry.objects.filter(status='new').count(),
             # Includes an expired DealApp token: the sync fails and says why on the panel.
             'failed_syncs': SyncState.objects.filter(status=SyncState.FAILED).count(),
         })
@@ -556,8 +601,8 @@ class EmployeeRequestMatchesAPIView(APIView):
             (all_matches if show_all else visible_matches)
             .select_related('request__customer', 'property')
             .prefetch_related('property__images')
-            .order_by('-match_score', '-id')
         )
+        match_records = sort_by(match_records, request, REQUEST_MATCH_SORTS, '-score')
         return Response({
             'property_request': PropertyRequestSerializer(property_request).data,
             'total_matches': match_records.count(),

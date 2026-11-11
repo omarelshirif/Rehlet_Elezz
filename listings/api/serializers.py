@@ -66,7 +66,7 @@ class PropertySerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'property_type', 'property_category', 'purpose',
             'price_display', 'area', 'city', 'district', 'region',
-            'rooms', 'bathrooms', 'is_agency_property', 'created_at', 'main_image', 'is_active',
+            'rooms', 'bathrooms', 'is_agency_property', 'created_at', 'listed_at', 'main_image', 'is_active',
             'price_period',
         ]
 
@@ -97,7 +97,7 @@ class PropertyDetailSerializer(serializers.ModelSerializer):
             'purpose', 'license_number', 'plan_number',
             'owner', 'agent_name', 'agent_phone',
             'age', 'street_width', 'facade', 'region', 'advertiser_type', 'status',
-            'advertiser_name', 'advertiser_phone', 'link', 'created_at', 'images',
+            'advertiser_name', 'advertiser_phone', 'link', 'created_at', 'listed_at', 'images',
             'is_active', 'source_ended_at', 'price_period', 'manager', 'manager_name', 'staff_edited_fields',
         ]
 
@@ -144,7 +144,7 @@ class PublicPropertyDetailSerializer(serializers.ModelSerializer):
             'rooms', 'bathrooms', 'livings', 'floor', 'features',
             'purpose', 'license_number', 'plan_number',
             'age', 'street_width', 'facade', 'region', 'status',
-            'created_at', 'images', 'contact_name', 'contact_phone', 'price_period',
+            'created_at', 'listed_at', 'images', 'contact_name', 'contact_phone', 'price_period',
         ]
 
     def get_price_period(self, obj):
@@ -220,7 +220,7 @@ class PropertyRequestSerializer(serializers.ModelSerializer):
             'id', 'request_type', 'property_type', 'external_id', 'title', 'customer',
             'property_category', 'purpose', 'area', 'region', 'city', 'district',
             'is_agency_request', 'price_display', 'min_price', 'max_price',
-            'created_at', 'link', 'assigned_to', 'assigned_to_name', 'is_active',
+            'created_at', 'requested_at', 'is_serious', 'link', 'assigned_to', 'assigned_to_name', 'is_active',
         ]
 
 

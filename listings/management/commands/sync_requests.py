@@ -9,7 +9,9 @@ from django.utils import timezone
 from listings.models import PropertyRequest, Customer, SyncState
 from listings.phones import normalize_phone
 from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
-from listings.sync_runner import describe_item_errors, error_kind, parse_api_datetime, recent_cutoff
+from listings.sync_runner import (
+    describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
+)
 
 
 USER_AGENTS = [
@@ -65,6 +67,18 @@ async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
     if random.random() < 0.15:
         delay += random.uniform(3.0, 7.0)
     await asyncio.sleep(delay)
+
+
+def request_details(item: dict) -> dict:
+    """When the customer asked and whether DealApp marks it serious. The flag comes only
+    with a type DealApp actually sent, and a missing date leaves what's stored alone."""
+    fields = {}
+    requested = source_datetime(item.get("createdAt"))
+    if requested:
+        fields["requested_at"] = requested
+    if item.get("requestType"):
+        fields["is_serious"] = str(item["requestType"]).upper() == "SERIOUS"
+    return fields
 
 
 class Command(BaseCommand):
@@ -234,6 +248,7 @@ class Command(BaseCommand):
                                 'link':          link,
                                 'region':        'منطقة الرياض',
                                 'is_agency_request': False,
+                                **request_details(item),
                             }
                         )
 

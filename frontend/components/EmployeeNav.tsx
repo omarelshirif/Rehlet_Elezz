@@ -1,15 +1,24 @@
 import Link from "next/link";
 import BrandLogo from "@/components/BrandLogo";
-import EmployeeNavLinks from "@/components/EmployeeNavLinks";
+import EmployeeNavLinks, { type EmployeeAlerts } from "@/components/EmployeeNavLinks";
 import LogoutButton from "@/components/LogoutButton";
 import { apiServerFetch, getStoredUsername } from "@/lib/api-server";
 
-// The badge is a convenience, so a failure here must not take the page down.
-async function getAlerts(): Promise<{ new_matches: number; failed_syncs: number }> {
+const NO_ALERTS: EmployeeAlerts = {
+  new_matches: 0,
+  new_requests: 0,
+  new_properties: 0,
+  new_inquiries: 0,
+  new_customers: 0,
+  failed_syncs: 0,
+};
+
+// The badges are a convenience, so a failure here must not take the page down.
+async function getAlerts(): Promise<EmployeeAlerts> {
   try {
     return await apiServerFetch("/employee/alerts/");
   } catch {
-    return { new_matches: 0, failed_syncs: 0 };
+    return NO_ALERTS;
   }
 }
 
@@ -20,7 +29,7 @@ export default async function EmployeeNav() {
     <aside className="bg-navy text-white lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex flex-col gap-4 p-4 z-40">
       <BrandLogo href="/employee" onDark />
       <nav className="lg:flex-1 lg:overflow-y-auto min-w-0">
-        <EmployeeNavLinks newMatches={alerts.new_matches} failedSyncs={alerts.failed_syncs} />
+        <EmployeeNavLinks alerts={alerts} />
       </nav>
       <div className="flex lg:flex-col lg:items-stretch items-center justify-between gap-2 border-t border-white/10 pt-3 text-sm">
         <span className="text-slate-400 px-3 truncate">{username}</span>

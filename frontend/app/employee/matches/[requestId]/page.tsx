@@ -7,25 +7,40 @@ import CustomerPhoneEditor from "@/components/CustomerPhoneEditor";
 import MatchStatusToggles from "@/components/MatchStatusToggles";
 import PropertyImagesCopy from "@/components/PropertyImagesCopy";
 import PropertyPrice from "@/components/PropertyPrice";
+import SortSelect from "@/components/SortSelect";
+import SourceDate, { SeriousBadge } from "@/components/SourceDate";
+import { hrefWith } from "@/lib/list-params";
 import WhatsappQueue from "@/components/WhatsappQueue";
 import WhatsappSendButton from "@/components/WhatsappSendButton";
 
 export const dynamic = "force-dynamic";
+
+const SORT_OPTIONS = [
+  { value: "-score", label: "الأعلى توافقًا" },
+  { value: "-date", label: "تاريخ العرض: الأحدث" },
+  { value: "date", label: "تاريخ العرض: الأقدم" },
+  { value: "price", label: "السعر: الأقل أولًا" },
+  { value: "-price", label: "السعر: الأعلى أولًا" },
+  { value: "-area", label: "المساحة: الأكبر أولًا" },
+] as const;
+const DEFAULT_SORT = "-score";
 
 export default async function RequestMatchesPage({
   params,
   searchParams,
 }: {
   params: Promise<{ requestId: string }>;
-  searchParams: Promise<{ show?: string }>;
+  searchParams: Promise<{ show?: string; sort?: string }>;
 }) {
   const { requestId } = await params;
-  const { show } = await searchParams;
+  const { show, sort: sortParam } = await searchParams;
   const showAll = show === "all";
+  const sort: string = SORT_OPTIONS.find((option) => option.value === sortParam)?.value ?? DEFAULT_SORT;
+  const keep = { show: showAll ? "all" : undefined, sort: sort === DEFAULT_SORT ? undefined : sort };
   let data: RequestMatchesResponse;
   try {
     data = await employeeFetch<RequestMatchesResponse>(
-      `/employee/requests/${requestId}/matches/${showAll ? "?show=all" : ""}`
+      `/employee/requests/${requestId}/matches/${hrefWith({ ...keep, sort })}`
     );
   } catch (err) {
     if (err instanceof ApiServerError && err.status === 404) notFound();
@@ -33,8 +48,8 @@ export default async function RequestMatchesPage({
   }
 
   const req = data.property_request;
-  // Best first, as the API sorts them; ended listings and ones already sent are left out.
-  const readyToSend = data.matches.flatMap((match) =>
+  // Best first whatever the page is sorted by; ended listings and ones already sent are left out.
+  const readyToSend = data.matches.toSorted((a, b) => b.match_score - a.match_score).flatMap((match) =>
     match.whatsapp_link && match.property.is_active !== false && !match.is_sent_to_customer
       ? [
           {
@@ -71,9 +86,13 @@ export default async function RequestMatchesPage({
             </a>
           )}
         </div>
-        <div className="flex flex-wrap gap-3 mt-4 text-sm font-medium">
+        <div className="flex flex-wrap items-center gap-3 mt-4 text-sm font-medium">
+          {req.is_serious && <SeriousBadge />}
           <span className="bg-slate-100 rounded-full px-3 py-1">
             {req.request_type}
+          </span>
+          <span className="bg-slate-100 rounded-full px-3 py-1">
+            تاريخ الطلب: <SourceDate date={req.requested_at} addedAt={req.created_at} />
           </span>
           <span className="bg-slate-100 rounded-full px-3 py-1">
             {req.property_category || req.property_type}
@@ -89,15 +108,20 @@ export default async function RequestMatchesPage({
         </div>
       </div>
 
-      <h2 className="text-xl font-bold text-navy mb-4">
-        العقارات المتوافقة ({data.total_matches})
-        {data.total_matches > data.matches.length && (
-          <span className="text-sm font-medium text-slate-500">
-            {" "}
-            · الأفضل {data.matches.length} من حيث التوافق
-          </span>
-        )}
-      </h2>
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+        <h2 className="text-xl font-bold text-navy">
+          العقارات المتوافقة ({data.total_matches})
+          {data.total_matches > data.matches.length && (
+            <span className="text-sm font-medium text-slate-500">
+              {" "}
+              {sort === DEFAULT_SORT
+                ? `· الأفضل ${data.matches.length} من حيث التوافق`
+                : `· أول ${data.matches.length} حسب الترتيب المختار`}
+            </span>
+          )}
+        </h2>
+        {data.matches.length > 1 && <SortSelect options={SORT_OPTIONS} sort={sort} keep={keep} />}
+      </div>
 
       {data.hidden_matches > 0 && (
         <p className="text-sm font-normal text-slate-500 mb-4">
@@ -105,7 +129,7 @@ export default async function RequestMatchesPage({
             ? `يشمل ${data.hidden_matches} توافق ضعيف. `
             : `تم إخفاء ${data.hidden_matches} توافق ضعيف، أغلبها أعلى من الميزانية بكثير. `}
           <Link
-            href={`/employee/matches/${requestId}${showAll ? "" : "?show=all"}`}
+            href={`/employee/matches/${requestId}${hrefWith({ ...keep, show: showAll ? undefined : "all" })}`}
             className="text-navy font-medium underline"
           >
             {showAll ? "إخفاء الضعيفة" : "عرض الكل"}
@@ -152,6 +176,10 @@ export default async function RequestMatchesPage({
                 {[match.property.district, match.property.city]
                   .filter(Boolean)
                   .join(" - ")}
+              </p>
+              <p className="text-xs text-slate-500 font-normal">
+                تاريخ العرض:{" "}
+                <SourceDate date={match.property.listed_at} addedAt={match.property.created_at} />
               </p>
               <p className="text-navy font-bold">
                 <PropertyPrice price={match.property.price_display} period={match.property.price_period} />

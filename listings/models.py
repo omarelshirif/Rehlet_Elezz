@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import User
+from django.utils import timezone
 import urllib.parse
 
 from .phones import normalize_phone
@@ -49,6 +50,8 @@ class Customer(models.Model):
     phone          = models.CharField(max_length=20, unique=True, null=True, blank=True)
     email          = models.EmailField(null=True, blank=True)
     customer_type  = models.CharField(max_length=10, choices=CUSTOMER_TYPES, default='buyer')
+    # Empty for a customer with nothing on file from before this was recorded.
+    created_at     = models.DateTimeField(auto_now_add=True, null=True, db_index=True)
 
     def save(self, *args, **kwargs):
         self.phone = normalize_phone(self.phone)
@@ -112,6 +115,9 @@ class Property(models.Model):
 
     link           = models.URLField(max_length=500, null=True, blank=True, verbose_name="رابط الإعلان")
     created_at     = models.DateTimeField(auto_now_add=True)
+    # When it was listed: the source's own date for synced listings, the day it was added for ours.
+    # Empty for synced listings until a sync or the daily check brings the date.
+    listed_at      = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="تاريخ الإعلان")
     matched_at     = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
 
     # Whether the listing is still up at its source (see the check_listings command).
@@ -137,6 +143,8 @@ class Property(models.Model):
             place = self.district or self.city
             self.title = " ".join(filter(None, (self.property_type, self.purpose))) + (f" في {place}" if place else "")
             self.title = self.title.strip() or "عقار"
+        if self.listed_at is None and not self.external_id:
+            self.listed_at = timezone.now()
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
             # Sync saves name the fields it changes; employee edits save everything.
@@ -197,6 +205,10 @@ class PropertyRequest(models.Model):
     min_price      = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     max_price      = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     created_at     = models.DateTimeField(auto_now_add=True)
+    # When the customer asked: DealApp's own date for synced requests, the day it was added otherwise.
+    requested_at   = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="تاريخ الطلب")
+    # DealApp marks some requests as serious; ours and the site's never are.
+    is_serious     = models.BooleanField(default=False, editable=False, verbose_name="طلب جاد")
     link           = models.URLField(null=True, blank=True, verbose_name="رابط الطلب الأصلي")
     matched_at     = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
     assigned_to    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_requests', verbose_name="الموظف المسؤول")
@@ -210,6 +222,8 @@ class PropertyRequest(models.Model):
     latest_match_at   = models.DateTimeField(null=True, blank=True, editable=False)
     # Its best match nobody has contacted yet, or 0: the match list puts the highest first.
     best_match_score  = models.IntegerField(default=0, editable=False)
+    # How many visible matches it has, kept here so the match list can filter and sort by it.
+    visible_matches   = models.IntegerField(default=0, editable=False)
     # Set only when sent while signed in; that's what makes it show under the user's account.
     submitted_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_requests', editable=False)
 
@@ -223,6 +237,8 @@ class PropertyRequest(models.Model):
         if not self.request_type:
             self.request_type = REQUEST_TYPE_BY_PURPOSE.get(self.purpose, "")
         self.price_display = budget_display(self.min_price, self.max_price) or self.price_display
+        if self.requested_at is None and not self.external_id:
+            self.requested_at = timezone.now()
         super().save(*args, **kwargs)
 
     def __str__(self):

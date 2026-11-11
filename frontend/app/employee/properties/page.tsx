@@ -6,13 +6,37 @@ import ListSearch from "@/components/ListSearch";
 import Pagination from "@/components/Pagination";
 import PropertyPrice from "@/components/PropertyPrice";
 import RestoreButton from "@/components/RestoreButton";
+import SortSelect from "@/components/SortSelect";
+import SourceDate from "@/components/SourceDate";
+import { pickPageSize } from "@/lib/list-params";
 
 export const dynamic = "force-dynamic";
+
+const SORT_OPTIONS = [
+  { value: "-added", label: "الأحدث إضافة" },
+  { value: "added", label: "الأقدم إضافة" },
+  { value: "-date", label: "تاريخ العرض: الأحدث" },
+  { value: "date", label: "تاريخ العرض: الأقدم" },
+  { value: "price", label: "السعر: الأقل أولًا" },
+  { value: "-price", label: "السعر: الأعلى أولًا" },
+  { value: "-area", label: "المساحة: الأكبر أولًا" },
+  { value: "area", label: "المساحة: الأصغر أولًا" },
+] as const;
+const DEFAULT_SORT = "-added";
+const PAGE_SIZES = [12, 24, 48, 96] as const;
 
 export default async function EmployeePropertiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string; page?: string; q?: string; assigned?: string; hidden?: string }>;
+  searchParams: Promise<{
+    type?: string;
+    page?: string;
+    q?: string;
+    assigned?: string;
+    hidden?: string;
+    sort?: string;
+    page_size?: string;
+  }>;
 }) {
   const sp = await searchParams;
   const type = sp.type === "agency" ? "agency" : "customer";
@@ -22,8 +46,19 @@ export default async function EmployeePropertiesPage({
   const assigned = sp.assigned === "me" || sp.assigned === "none" ? sp.assigned : "";
 
   const hidden = sp.hidden === "1";
+  const sort: string = SORT_OPTIONS.find((option) => option.value === sp.sort)?.value ?? DEFAULT_SORT;
+  const pageSize = pickPageSize(sp.page_size, PAGE_SIZES);
+  // What every link on the page keeps: the tab, search, filters, sort and page size.
+  const keep = {
+    type,
+    q,
+    assigned,
+    hidden: hidden ? "1" : undefined,
+    sort: sort === DEFAULT_SORT ? undefined : sort,
+    page_size: pageSize === PAGE_SIZES[0] ? undefined : String(pageSize),
+  };
 
-  const query = new URLSearchParams({ type, page: String(page) });
+  const query = new URLSearchParams({ type, page: String(page), sort, page_size: String(pageSize) });
   if (hidden) query.set("hidden", "1");
   if (q) query.set("q", q);
   if (assigned) query.set("assigned", assigned);
@@ -79,9 +114,15 @@ export default async function EmployeePropertiesPage({
       <ListSearch
         placeholder="ابحث بالعنوان أو الحي أو رقم الإعلان أو المعلن..."
         q={q}
-        keep={{ type, hidden: hidden ? "1" : undefined }}
+        keep={{ type, hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
         assigned={assigned}
       />
+
+      {!hidden && data.results.length > 0 && (
+        <div className="flex justify-end mb-4">
+          <SortSelect options={SORT_OPTIONS} sort={sort} keep={keep} />
+        </div>
+      )}
 
       {hidden && data.results.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-line divide-y divide-slate-100 mb-6">
@@ -133,6 +174,9 @@ export default async function EmployeePropertiesPage({
               <p className="text-sm text-slate-500 font-normal">
                 {[property.district, property.city].filter(Boolean).join(" - ")}
               </p>
+              <p className="text-xs text-slate-500 font-normal mt-1">
+                تاريخ العرض: <SourceDate date={property.listed_at} addedAt={property.created_at} />
+              </p>
               <p className="text-navy font-bold mt-2"><PropertyPrice price={property.price_display} period={property.price_period} /></p>
             </div>
           </Link>
@@ -148,7 +192,11 @@ export default async function EmployeePropertiesPage({
         page={page}
         hasNext={Boolean(data.next)}
         hasPrevious={Boolean(data.previous)}
-        searchParams={{ type, q, assigned, hidden: hidden ? "1" : undefined }}
+        searchParams={keep}
+        count={data.count}
+        totalPages={data.total_pages}
+        pageSize={data.page_size}
+        pageSizes={PAGE_SIZES}
       />
     </div>
   );

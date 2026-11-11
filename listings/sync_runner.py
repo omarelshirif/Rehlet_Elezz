@@ -55,6 +55,20 @@ def parse_api_datetime(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_timezone.utc)
 
 
+def source_datetime(value):
+    """A source's date as an aware datetime: DealApp sends ISO text, Aqar Unix seconds."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if value <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(value, tz=dt_timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    return parse_api_datetime(value)
+
+
 def claim_task(task):
     """Atomically mark a task as running. False means it's already running somewhere."""
     now = timezone.now()

@@ -4,13 +4,27 @@ import type { Paginated, PropertyRequestItem } from "@/lib/types";
 import ListSearch from "@/components/ListSearch";
 import Pagination from "@/components/Pagination";
 import RestoreButton from "@/components/RestoreButton";
+import SortHeader from "@/components/SortHeader";
+import SourceDate, { SeriousBadge } from "@/components/SourceDate";
+import { pickPageSize, pickSort } from "@/lib/list-params";
 
 export const dynamic = "force-dynamic";
+
+const SORTS = ["date", "customer", "type", "category", "purpose", "district", "price", "assigned"] as const;
+const DEFAULT_SORT = "-date";
+const PAGE_SIZES = [12, 25, 50, 100] as const;
 
 export default async function EmployeeRequestsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; q?: string; assigned?: string; hidden?: string }>;
+  searchParams: Promise<{
+    page?: string;
+    q?: string;
+    assigned?: string;
+    hidden?: string;
+    sort?: string;
+    page_size?: string;
+  }>;
 }) {
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
@@ -18,8 +32,18 @@ export default async function EmployeeRequestsPage({
   const assigned = sp.assigned === "me" || sp.assigned === "none" ? sp.assigned : "";
 
   const hidden = sp.hidden === "1";
+  const sort = pickSort(sp.sort, SORTS, DEFAULT_SORT);
+  const pageSize = pickPageSize(sp.page_size, PAGE_SIZES);
+  // What every link on the page keeps: the search, filters, sort and page size.
+  const keep = {
+    q,
+    assigned,
+    hidden: hidden ? "1" : undefined,
+    sort: sort === DEFAULT_SORT ? undefined : sort,
+    page_size: pageSize === PAGE_SIZES[0] ? undefined : String(pageSize),
+  };
 
-  const query = new URLSearchParams({ page: String(page) });
+  const query = new URLSearchParams({ page: String(page), sort, page_size: String(pageSize) });
   if (hidden) query.set("hidden", "1");
   if (q) query.set("q", q);
   if (assigned) query.set("assigned", assigned);
@@ -29,6 +53,8 @@ export default async function EmployeeRequestsPage({
     "/employee/requests",
     sp
   );
+
+  const sortProps = { sort, defaultSort: DEFAULT_SORT, keep };
 
   return (
     <div className="container mx-auto px-4 py-10">
@@ -48,7 +74,7 @@ export default async function EmployeeRequestsPage({
       <ListSearch
         placeholder="ابحث باسم العميل أو رقمه أو الحي أو النوع..."
         q={q}
-        keep={{ hidden: hidden ? "1" : undefined }}
+        keep={{ hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
         assigned={assigned}
       />
       <div className="mb-4">
@@ -64,14 +90,14 @@ export default async function EmployeeRequestsPage({
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-slate-50 text-slate-500 font-medium text-right">
-              <th className="p-4">العميل</th>
-              <th className="p-4">النوع</th>
-              <th className="p-4">التصنيف</th>
-              <th className="p-4">الغرض</th>
-              <th className="p-4">المدينة / الحي</th>
-              <th className="p-4">السعر</th>
-              <th className="p-4">التاريخ</th>
-              <th className="p-4">المسؤول</th>
+              <SortHeader label="العميل" name="customer" {...sortProps} />
+              <SortHeader label="النوع" name="type" {...sortProps} />
+              <SortHeader label="التصنيف" name="category" {...sortProps} />
+              <SortHeader label="الغرض" name="purpose" {...sortProps} />
+              <SortHeader label="المدينة / الحي" name="district" {...sortProps} />
+              <SortHeader label="السعر" name="price" firstDescending {...sortProps} />
+              <SortHeader label="تاريخ الطلب" name="date" firstDescending {...sortProps} />
+              <SortHeader label="المسؤول" name="assigned" {...sortProps} />
               <th className="p-4"></th>
             </tr>
           </thead>
@@ -86,6 +112,11 @@ export default async function EmployeeRequestsPage({
                 </td>
                 <td className="p-4">
                   {req.request_type}
+                  {req.is_serious && (
+                    <div className="mt-1">
+                      <SeriousBadge />
+                    </div>
+                  )}
                   {!req.is_active && (
                     <span className="block text-xs font-medium text-red-600 mt-1">انتهى عند المصدر</span>
                   )}
@@ -96,8 +127,8 @@ export default async function EmployeeRequestsPage({
                   {[req.district, req.city].filter(Boolean).join(" - ")}
                 </td>
                 <td className="p-4 font-medium">{req.price_display}</td>
-                <td className="p-4 text-slate-400">
-                  {new Date(req.created_at).toLocaleDateString("ar-SA")}
+                <td className="p-4 whitespace-nowrap text-slate-600">
+                  <SourceDate date={req.requested_at} addedAt={req.created_at} />
                 </td>
                 <td className="p-4 text-slate-600">{req.assigned_to_name || "—"}</td>
                 <td className="p-4">
@@ -137,7 +168,11 @@ export default async function EmployeeRequestsPage({
         page={page}
         hasNext={Boolean(data.next)}
         hasPrevious={Boolean(data.previous)}
-        searchParams={{ q, assigned, hidden: hidden ? "1" : undefined }}
+        searchParams={keep}
+        count={data.count}
+        totalPages={data.total_pages}
+        pageSize={data.page_size}
+        pageSizes={PAGE_SIZES}
       />
     </div>
   );

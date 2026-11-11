@@ -46,6 +46,9 @@ export default async function FavoritesPage({
         page={page}
         hasNext={Boolean(data.next)}
         hasPrevious={Boolean(data.previous)}
+        count={data.count}
+        totalPages={data.total_pages}
+        pageSize={data.page_size}
         searchParams={{}}
       />
     </>

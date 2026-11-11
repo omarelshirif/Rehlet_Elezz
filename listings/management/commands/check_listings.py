@@ -14,11 +14,13 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import F
 from django.utils import timezone
 
-from listings.management.commands.sync_ads_aqar import AQAR_USER_AGENT, GRAPHQL_URL
+from listings.management.commands.sync_ads import listing_date
+from listings.management.commands.sync_ads_aqar import AQAR_USER_AGENT, GRAPHQL_URL, aqar_listing_date
+from listings.management.commands.sync_requests import request_details
 from listings.models import Property, PropertyRequest
 
 AQAR_NOT_FOUND = "الإعلان غير موجود"
-AQAR_QUERY = "query($id: Int!) { Listing { get(id: $id) { id } } }"
+AQAR_QUERY = "query($id: Int!) { Listing { get(id: $id) { id create_time published_at } } }"
 DEALAPP_AD_URL = "https://api.dealapp.sa/production/ad/{}"
 DEALAPP_REQUEST_URL = "https://api.dealapp.sa/production/request/{}"
 CLOSED_REQUEST_STATUSES = ("CLOSED", "EXPIRED", "CANCEL", "DELETE", "REJECT")
@@ -40,6 +42,12 @@ class Command(BaseCommand):
         "dealapp": {"model": Property, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
         "dealapp_requests": {"model": PropertyRequest, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
     }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Dates the source sent while being asked whether a listing is still up. Older
+        # listings were saved before the date was kept, and this fills it without new requests.
+        self.found_details = {}
 
     def handle(self, *args, **options):
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
@@ -66,7 +74,10 @@ class Command(BaseCommand):
 
     def _check_source(self, source, check):
         results = {}
+        self.found_details = {}
+        checked = {}
         for pk, external_id in self._batch(source):
+            checked[pk] = external_id
             result = check(external_id)
             if result == STOP:
                 self.stdout.write(self.style.WARNING(f"⏸️ {source}: حد الطلبات، الباقي في الدورة التالية."))
@@ -84,6 +95,9 @@ class Command(BaseCommand):
         model.objects.filter(id__in=answered).update(source_checked_at=now)
         # update() skips signals, so queue the rows for matching here.
         model.objects.filter(id__in=ended).update(is_active=False, source_ended_at=now, matched_at=None)
+        for pk, external_id in checked.items():
+            if self.found_details.get(external_id):
+                model.objects.filter(id=pk).update(**self.found_details[external_id])
         self.stdout.write(f"🔎 {source}: فحص {len(answered)} | انتهى {len(ended)}")
 
     def _check_aqar(self, client, external_id):
@@ -102,7 +116,11 @@ class Command(BaseCommand):
             return UNKNOWN
         if any(error.get("message") == AQAR_NOT_FOUND for error in body.get("errors") or []):
             return ENDED
-        return LIVE if ((body.get("data") or {}).get("Listing") or {}).get("get") else UNKNOWN
+        listing = ((body.get("data") or {}).get("Listing") or {}).get("get")
+        if not listing:
+            return UNKNOWN
+        self.found_details[external_id] = aqar_listing_date(listing)
+        return LIVE
 
     def _check_dealapp(self, client, token, external_id):
         try:
@@ -119,7 +137,10 @@ class Command(BaseCommand):
             ad = response.json().get("data") or {}
         except (httpx.HTTPError, ValueError, AttributeError):
             return UNKNOWN
-        return ENDED if ad.get("published") is False else LIVE
+        if ad.get("published") is False:
+            return ENDED
+        self.found_details[external_id] = listing_date(ad)
+        return LIVE
 
     def _check_dealapp_request(self, client, token, external_id):
         try:
@@ -139,4 +160,7 @@ class Command(BaseCommand):
         status = str(request_data.get("status") or "").upper()
         if status.startswith(CLOSED_REQUEST_STATUSES):
             return ENDED
-        return LIVE if status else UNKNOWN
+        if not status:
+            return UNKNOWN
+        self.found_details[external_id] = request_details(request_data)
+        return LIVE

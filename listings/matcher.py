@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
-from django.db.models import Max, Q
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 BIDI_AND_DIACRITICS = re.compile("[‎‏ً-ْ]")
@@ -298,14 +298,16 @@ def refresh_latest_match(request_ids):
             for row in PropertyMatch.objects.filter(visible_match_q(), request_id__in=chunk)
             .order_by()
             .values("request_id")
-            .annotate(latest=Max("created_at"), best=Max("match_score", filter=Q(is_handled=False)))
+            .annotate(latest=Max("created_at"), best=Max("match_score", filter=Q(is_handled=False)), count=Count("id"))
         }
-        rows = list(PropertyRequest.objects.filter(id__in=chunk).only("id", "latest_match_at", "best_match_score"))
+        fields = ["latest_match_at", "best_match_score", "visible_matches"]
+        rows = list(PropertyRequest.objects.filter(id__in=chunk).only("id", *fields))
         for row in rows:
             found = summary.get(row.id, {})
             row.latest_match_at = found.get("latest")
             row.best_match_score = found.get("best") or 0
-        PropertyRequest.objects.bulk_update(rows, ["latest_match_at", "best_match_score"], batch_size=200)
+            row.visible_matches = found.get("count", 0)
+        PropertyRequest.objects.bulk_update(rows, fields, batch_size=200)
 
 
 def find_matches_for_property(property_obj):

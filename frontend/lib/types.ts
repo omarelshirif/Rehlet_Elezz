@@ -3,6 +3,8 @@ import type { PricePeriod } from "@/components/PropertyPrice";
 
 export interface Paginated<T> {
   count: number;
+  total_pages: number;
+  page_size: number;
   next: string | null;
   previous: string | null;
   results: T[];
@@ -23,6 +25,8 @@ export interface PropertyListItem {
   bathrooms: number | null;
   is_agency_property: boolean;
   created_at: string;
+  // The source's listing date; empty for older synced listings until it arrives.
+  listed_at: string | null;
   main_image: string | null;
   is_active?: boolean;
   price_period: PricePeriod;
@@ -137,6 +141,9 @@ export interface PropertyRequestItem {
   min_price: number | string | null;
   max_price: number | string | null;
   created_at: string;
+  // When the customer asked; empty for older DealApp requests until it arrives.
+  requested_at: string | null;
+  is_serious: boolean;
   link: string | null;
   assigned_to: number | null;
   assigned_to_name: string | null;
@@ -183,8 +190,23 @@ export interface RequestMatchesResponse {
   matches: PropertyMatch[];
 }
 
+/** One value a list can be filtered by, and how many rows have it. */
+export interface FilterOption {
+  value: string;
+  count: number;
+}
+
+export interface MatchFilterOptions {
+  types: FilterOption[];
+  categories: FilterOption[];
+  cities: FilterOption[];
+  districts: FilterOption[];
+}
+
 export interface EmployeeMatchesResponse {
   count: number;
+  total_pages: number;
+  page_size: number;
   next: string | null;
   previous: string | null;
   matches: (PropertyRequestItem & {
@@ -194,6 +216,7 @@ export interface EmployeeMatchesResponse {
     best_match_score: number;
   })[];
   total_matches_found: number;
+  filter_options: MatchFilterOptions;
 }
 
 export interface AuthResponse {

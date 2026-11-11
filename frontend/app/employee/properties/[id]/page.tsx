@@ -4,11 +4,13 @@ import { employeeFetch, ApiServerError } from "@/lib/api-server";
 import type { PropertyDetail } from "@/lib/types";
 import ImageGallery from "@/components/ImageGallery";
 import PropertyPrice from "@/components/PropertyPrice";
+import { sourceDateText } from "@/components/SourceDate";
 
 export const dynamic = "force-dynamic";
 
 const specRows = (property: PropertyDetail) =>
   [
+    ["تاريخ العرض", sourceDateText(property.listed_at, property.created_at)],
     ["نوع العقار", property.property_type],
     ["تصنيف العقار", property.property_category],
     ["الغرض", property.purpose],

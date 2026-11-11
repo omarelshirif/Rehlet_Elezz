@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from listings.models import Property, PropertyImage, SyncState
 from listings.sync_city import TARGET_CITY_NAME, is_target_city
-from listings.sync_runner import LOOKBACK, OVERLAP
+from listings.sync_runner import LOOKBACK, OVERLAP, source_datetime
 
 # صور Aqar.fm تتوفر كأسماء ملفات فقط عبر GraphQL (حقل imgs) وليست روابط كاملة —
 # النمط الفعلي لِـ CDN اتأكد منه بمعاينة صفحة إعلان حقيقية على الموقع
@@ -166,6 +166,13 @@ def advertiser_names(user: dict) -> tuple[str, str]:
     """(المعلن، الشخص المسؤول): الإعلان بيعرض اسم الشركة واسم الشخص كل واحد لوحده."""
     person = (user.get("name") or "").strip()
     return (user.get("company_name") or "").strip() or person, person
+
+
+def aqar_listing_date(item: dict) -> dict:
+    """When Aqar says the listing went up: its publish date, else when it was created.
+    A missing date leaves what's stored alone."""
+    listed = source_datetime(item.get("published_at")) or source_datetime(item.get("create_time"))
+    return {"listed_at": listed} if listed else {}
 
 
 class Command(BaseCommand):
@@ -437,6 +444,7 @@ class Command(BaseCommand):
             # ظهوره في البحث معناه إنه متاح، حتى لو الفحص كان حسبه منتهي
             "is_active":     True,
             "source_ended_at": None,
+            **aqar_listing_date(item),
         }
         # التفاصيل (الحي والوصف والرابط) بتتملي من طلب منفصل، فمتتمسحش مع كل تحديث
         obj, created = await Property.objects.aupdate_or_create(

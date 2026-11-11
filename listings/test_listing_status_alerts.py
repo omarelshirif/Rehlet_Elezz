@@ -14,7 +14,7 @@ from rest_framework.test import APITestCase
 
 from listings import alerts, matcher, sync_runner
 from listings.management.commands.check_listings import ENDED, LIVE, STOP, UNKNOWN, Command
-from listings.models import Customer, Property, PropertyMatch, PropertyRequest
+from listings.models import Customer, Inquiry, Property, PropertyMatch, PropertyRequest
 
 
 def make_request(phone="0500000031", **overrides):
@@ -310,3 +310,41 @@ class WhatsappMessageTests(TestCase):
         message = self._message(price_display="0")
         self.assertIn("عند التواصل", message)
         self.assertNotIn("0 ر.س", message)
+
+
+class NavBadgeTests(APITestCase):
+    """The gold numbers beside requests, properties, inquiries and customers."""
+
+    def setUp(self):
+        self.request_obj = make_request()
+        self.prop = make_property()
+        self.client.force_authenticate(User.objects.create_user(username="s11", password="pw12345678", is_staff=True))
+
+    def _alerts(self):
+        return self.client.get("/api/employee/alerts/").data
+
+    def test_counts_what_arrived_in_the_last_day(self):
+        data = self._alerts()
+        self.assertEqual(data["new_requests"], 1)
+        self.assertEqual(data["new_properties"], 1)
+        self.assertEqual(data["new_customers"], Customer.objects.count())
+        self.assertGreaterEqual(data["new_customers"], 1)
+
+    def test_older_or_hidden_rows_do_not_count(self):
+        old = timezone.now() - timedelta(days=2)
+        PropertyRequest.objects.update(created_at=old)
+        Customer.objects.update(created_at=old)
+        Property.objects.update(is_active=False)
+        data = self._alerts()
+        self.assertEqual((data["new_requests"], data["new_properties"], data["new_customers"]), (0, 0, 0))
+
+    def test_customers_from_before_dates_were_kept_never_count(self):
+        Customer.objects.update(created_at=None)
+        self.assertEqual(self._alerts()["new_customers"], 0)
+
+    def test_inquiries_count_until_someone_replies(self):
+        inquiry = Inquiry.objects.create(customer=self.request_obj.customer, property=self.prop)
+        Inquiry.objects.filter(pk=inquiry.pk).update(created_at=timezone.now() - timedelta(days=5))
+        self.assertEqual(self._alerts()["new_inquiries"], 1)
+        Inquiry.objects.filter(pk=inquiry.pk).update(status="contacted")
+        self.assertEqual(self._alerts()["new_inquiries"], 0)
