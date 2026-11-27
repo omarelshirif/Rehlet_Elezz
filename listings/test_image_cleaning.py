@@ -52,7 +52,7 @@ class AdvertiserTextTests(SimpleTestCase):
     def test_what_describes_the_listing_is_left(self):
         for text in (
             "غرفة نوم ٤", "4 أدوار مكتبية وقبو مواقف", "المساحة 600 م2", "السعر 1,250,000 ريال",
-            "عقار AQAR", "wasalf.com 9", "sa.aqar.fm", "N.2700124.42 E.679822.14", "24.713552, 46.675297", "1111111111", "Bathroom 3",
+            "عقار AQAR", "wasalf.com 9", "sa.aqar.fm", "mapservice.alriyadh.gov.sa", "N.2700124.42 E.679822.14", "24.713552, 46.675297", "1111111111", "Bathroom 3",
             "7039576281800000",  # a land parcel's id on a plan
         ):
             self.assertFalse(is_advertiser_text(text), text)

@@ -39,7 +39,8 @@ _NAME_WORDS = {"مكتب", "مؤسسه", "شركه", "رخصه", "ترخيص", "
 # The source sites' own watermarks, which are not the advertiser's and stay.
 _PLATFORM_MARKS = {"aqar", "عقار", "deal", "ديل", "حراج", "wasalt"}
 # Wasalt's watermark is its address, and the reader often gets its last letter wrong.
-_PLATFORM_ADDRESS = re.compile(r"\b(?:wasal\w\.com|aqar\.fm|haraj\.com(?:\.sa)?|dealapp\.sa)\b")
+# Government sites too: a plot on the municipality's map is the property, not an advert.
+_PLATFORM_ADDRESS = re.compile(r"\b(?:wasal\w\.com|aqar\.fm|haraj\.com(?:\.sa)?|dealapp\.sa|[\w.\-]+\.gov\.sa)\b")
 
 EDGE_BAND = 0.25      # writing this close to the top or bottom is cut off with its strip
 MAX_CUT = 0.42        # more than this much cut away, or...
