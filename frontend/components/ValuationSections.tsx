@@ -42,9 +42,7 @@ export default function ValuationSections({
             type="button"
             aria-pressed={purpose === choice.value}
             onClick={() => setPurpose(choice.value)}
-            className={`rounded-lg px-5 py-2 font-bold transition ${
-              purpose === choice.value ? "bg-navy text-white" : "bg-white text-slate-700 border border-line hover:bg-slate-50"
-            }`}
+            className={`tab ${purpose === choice.value ? "is-on" : ""}`}
           >
             {choice.label}
           </button>

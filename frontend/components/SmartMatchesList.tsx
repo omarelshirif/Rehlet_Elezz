@@ -94,7 +94,7 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
                 <td className="p-4 font-medium text-slate-800 min-w-32">
                   <CustomerLink customer={req.customer} />
                   {(req.customer_requests ?? 0) > 0 && (
-                    <span className="ms-2 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+                    <span className="badge badge-neutral ms-2">
                       طلباته: {req.customer_requests}
                     </span>
                   )}
@@ -131,13 +131,13 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
                   <div className="flex items-center gap-2">
                     <span>{req.total_matches}</span>
                     {req.new_matches > 0 && (
-                      <span className="bg-gold text-navy text-xs font-bold rounded-full px-2 py-0.5 whitespace-nowrap">
+                      <span className="badge badge-gold">
                         {req.new_matches} جديد
                       </span>
                     )}
                   </div>
                   {(req.our_matches ?? 0) > 0 && (
-                    <span className="mt-1 inline-block bg-navy text-gold text-xs font-bold rounded-full px-2 py-0.5 whitespace-nowrap">
+                    <span className="badge badge-navy mt-1">
                       {req.our_matches} من عقاراتنا
                     </span>
                   )}
@@ -145,11 +145,11 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
                 <td className="p-4 font-medium text-slate-600">{req.pending_matches}</td>
                 <td className="p-4">
                   {req.sent_matches > 0 ? (
-                    <span className="bg-emerald-50 text-emerald-700 text-xs font-bold rounded-full px-2 py-1 whitespace-nowrap">
+                    <span className="badge badge-success py-1">
                       تم إرسال {req.sent_matches} {req.sent_matches === 1 ? "عقار" : "عقارات"}
                     </span>
                   ) : (
-                    <span className="bg-slate-100 text-slate-500 text-xs font-medium rounded-full px-2 py-1 whitespace-nowrap">
+                    <span className="badge badge-neutral py-1">
                       لم يُرسل بعد
                     </span>
                   )}

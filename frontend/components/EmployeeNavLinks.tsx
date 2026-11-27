@@ -95,13 +95,13 @@ export default function EmployeeNavLinks({ alerts }: { alerts: EmployeeAlerts })
           >
             {link.label}
             {link.badge && count > 0 && (
-              <span className="bg-gold text-navy text-xs font-bold rounded-full px-2 py-0.5" title={link.badge.title}>
+              <span className="badge badge-gold" title={link.badge.title}>
                 {count.toLocaleString("en-US")}
               </span>
             )}
             {link.href === "/employee/sync" && alerts.failed_syncs > 0 && (
               <span
-                className="bg-red-600 text-white text-xs font-bold rounded-full px-2 py-0.5"
+                className="badge badge-danger-solid"
                 title="فيه مهمة سحب فشلت، افتح الصفحة لمعرفة السبب"
               >
                 !

@@ -23,9 +23,7 @@ export default function AccountTabs() {
             key={tab.href}
             href={tab.href}
             aria-current={active ? "page" : undefined}
-            className={`px-4 py-2 rounded-lg font-medium text-sm transition ${
-              active ? "bg-navy text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
+            className={`tab ${active ? "is-on" : ""}`}
           >
             {tab.label}
           </Link>

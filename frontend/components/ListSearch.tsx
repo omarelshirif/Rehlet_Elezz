@@ -27,7 +27,7 @@ function hrefWith(params: Record<string, string | undefined>): string {
 export default function ListSearch({ placeholder, q, keep = {}, assigned }: Props) {
   return (
     <div className="flex items-center gap-3 flex-wrap mb-6">
-      <form method="get" className="flex gap-2 flex-1 min-w-64">
+      <form method="get" className="flex gap-2 flex-1 basis-64 min-w-0">
         {Object.entries({ ...keep, assigned }).map(([name, value]) =>
           value ? <input key={name} type="hidden" name={name} value={value} /> : null
         )}
@@ -36,9 +36,9 @@ export default function ListSearch({ placeholder, q, keep = {}, assigned }: Prop
           name="q"
           defaultValue={q}
           placeholder={placeholder}
-          className="field flex-1"
+          className="field flex-1 min-w-0"
         />
-        <button type="submit" className="btn btn-primary">
+        <button type="submit" className="btn btn-primary shrink-0">
           بحث
         </button>
       </form>
@@ -48,11 +48,7 @@ export default function ListSearch({ placeholder, q, keep = {}, assigned }: Prop
             <Link
               key={choice.value}
               href={hrefWith({ ...keep, q, assigned: choice.value })}
-              className={`px-3 py-2 rounded-lg text-sm font-medium transition ${
-                assigned === choice.value
-                  ? "bg-navy text-white"
-                  : "bg-white text-slate-600 border border-line hover:bg-slate-50"
-              }`}
+              className={`tab ${assigned === choice.value ? "is-on" : ""}`}
             >
               {choice.label}
             </Link>

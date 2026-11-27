@@ -16,6 +16,11 @@
              .card for every white panel; the page adds its own padding.
              .page-title for a page's h1.
              .table-head for a table's heading row.
+             .tab for a choice between views of one page, .chip for a filter that is on or
+             off (.chip-sm inside a menu) and .option for a row of a menu: each takes .is-on
+             when it is the chosen one.
+             .badge with .badge-gold / -gold-soft / -navy / -navy-soft / -success / -danger /
+             -danger-solid / -neutral for a short label on a row or a photo.
 
   A utility class written beside one of these still wins (w-full, mt-2, p-6), so a page can place
   and size a component without restyling it. A new look for buttons or fields is made here once.
@@ -196,5 +201,69 @@ table td,
 
   .page-title {
     @apply text-2xl font-bold text-navy;
+  }
+
+  .tab {
+    @apply rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50;
+  }
+
+  .tab.is-on {
+    @apply border-navy bg-navy text-white hover:bg-navy;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-sm font-medium whitespace-nowrap text-slate-700 transition hover:border-slate-400;
+  }
+
+  .chip.is-on {
+    @apply border-navy bg-navy text-white;
+  }
+
+  .chip-sm {
+    @apply px-3 py-1.5 text-xs;
+  }
+
+  .option {
+    @apply rounded-lg px-3 py-2 text-start text-sm font-medium text-slate-700 transition hover:bg-slate-100;
+  }
+
+  .option.is-on {
+    @apply bg-navy text-white hover:bg-navy;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap;
+  }
+
+  .badge-gold {
+    @apply bg-gold text-navy;
+  }
+
+  .badge-gold-soft {
+    @apply bg-gold/15 text-gold-deep;
+  }
+
+  .badge-navy {
+    @apply bg-navy text-gold;
+  }
+
+  .badge-navy-soft {
+    @apply bg-navy/10 text-navy;
+  }
+
+  .badge-success {
+    @apply bg-emerald-50 text-emerald-700;
+  }
+
+  .badge-danger {
+    @apply bg-red-50 text-red-600;
+  }
+
+  .badge-danger-solid {
+    @apply bg-red-600 text-white;
+  }
+
+  .badge-neutral {
+    @apply bg-slate-100 text-slate-600;
   }
 }

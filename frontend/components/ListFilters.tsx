@@ -111,7 +111,7 @@ export default function ListFilters({ ariaLabel, menus, dateLabel, values }: Pro
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="flex items-center gap-1 rounded-full bg-gold/15 py-1 ps-3 pe-1 text-xs font-medium text-gold-deep"
+              className="badge badge-gold-soft gap-1 py-1 ps-3 pe-1"
             >
               {chip.label}
               <button

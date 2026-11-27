@@ -39,15 +39,11 @@ export default function FilterMenu({ label, summary, children }: Props) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((now) => !now)}
-        className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
-          active
-            ? "border-navy bg-navy text-white"
-            : "border-line bg-white text-slate-700 hover:border-slate-400"
-        }`}
+        className={`chip ${active ? "is-on" : ""}`}
       >
         {label}
         {summary && (
-          <span className="rounded-full bg-gold px-2 py-0.5 text-xs font-bold text-navy" dir="ltr">
+          <span className="badge badge-gold" dir="ltr">
             {summary}
           </span>
         )}
@@ -97,9 +93,7 @@ export function QuickChoice({ label, chosen, onClick }: { label: string; chosen:
       type="button"
       onClick={onClick}
       aria-pressed={chosen}
-      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-        chosen ? "border-navy bg-navy text-white" : "border-line text-slate-600 hover:border-slate-400"
-      }`}
+      className={`chip chip-sm ${chosen ? "is-on" : ""}`}
     >
       {label}
     </button>

@@ -19,7 +19,7 @@ const STYLES: Record<CustomerIdentity, string> = {
 export default function CustomerIdentityBadge({ identity }: { identity?: CustomerIdentity | "" }) {
   if (!identity || !identityLabel(identity)) return null;
   return (
-    <span className={`inline-block text-xs font-bold rounded-full px-2 py-0.5 whitespace-nowrap ${STYLES[identity]}`}>
+    <span className={`badge ${STYLES[identity]}`}>
       {identityLabel(identity)}
     </span>
   );

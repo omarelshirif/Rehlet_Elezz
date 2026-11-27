@@ -37,7 +37,7 @@ export default function CustomerRequestsTable({ requests }: { requests: Customer
               <div className="mt-1 flex flex-wrap gap-1">
                 {req.is_serious && <SeriousBadge />}
                 {req.is_agency_request && (
-                  <span className="inline-block bg-navy/10 text-navy text-xs font-bold rounded-full px-2 py-0.5">
+                  <span className="badge badge-navy-soft">
                     طلب مباشر
                   </span>
                 )}

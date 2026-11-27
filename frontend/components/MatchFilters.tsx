@@ -166,11 +166,7 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
           type="button"
           aria-pressed={values.serious === "yes"}
           onClick={() => apply({ serious: values.serious === "yes" ? undefined : "yes" })}
-          className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
-            values.serious === "yes"
-              ? "border-navy bg-navy text-white"
-              : "border-line bg-white text-slate-700 hover:border-slate-400"
-          }`}
+          className={`chip ${values.serious === "yes" ? "is-on" : ""}`}
         >
           طلبات جادة فقط
         </button>
@@ -252,9 +248,7 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
                       apply({ sent: choice.value });
                       close();
                     }}
-                    className={`rounded-lg px-3 py-2 text-right text-sm font-medium transition ${
-                      selected ? "bg-navy text-white" : "text-slate-700 hover:bg-slate-100"
-                    }`}
+                    className={`option ${selected ? "is-on" : ""}`}
                   >
                     {choice.label}
                   </button>
@@ -271,7 +265,7 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="flex items-center gap-1 rounded-full bg-gold/15 py-1 ps-3 pe-1 text-xs font-medium text-gold-deep"
+              className="badge badge-gold-soft gap-1 py-1 ps-3 pe-1"
             >
               {chip.label}
               <button

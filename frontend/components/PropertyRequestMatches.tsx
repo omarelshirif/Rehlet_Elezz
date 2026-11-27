@@ -28,7 +28,7 @@ export default function PropertyRequestMatches({
             الطلبات المناسبة لهذا العقار ({data.total})
           </h2>
           {data.sent > 0 && (
-            <span className="bg-emerald-50 text-emerald-700 text-xs font-bold rounded-full px-3 py-1">
+            <span className="badge badge-success px-3 py-1">
               تم إرساله لـ {data.sent} {data.sent === 1 ? "عميل" : "عملاء"}
             </span>
           )}

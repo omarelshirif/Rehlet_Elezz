@@ -93,17 +93,13 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
           <>
         <Link
           href="/employee/properties?type=agency"
-          className={`px-5 py-2 rounded-lg font-medium transition ${
-            type === "agency" ? "bg-navy text-white" : "bg-white text-slate-600 border border-line"
-          }`}
+          className={`tab ${type === "agency" ? "is-on" : ""}`}
         >
           عقاراتنا
         </Link>
         <Link
           href="/employee/properties?type=customer"
-          className={`px-5 py-2 rounded-lg font-medium transition ${
-            type === "customer" ? "bg-navy text-white" : "bg-white text-slate-600 border border-line"
-          }`}
+          className={`tab ${type === "customer" ? "is-on" : ""}`}
         >
           عقارات العملاء
         </Link>
@@ -111,18 +107,14 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
         ) : (
           <Link
             href={basePath}
-            className={`px-5 py-2 rounded-lg font-medium transition ${
-              !hidden ? "bg-navy text-white" : "bg-white text-slate-600 border border-line"
-            }`}
+            className={`tab ${!hidden ? "is-on" : ""}`}
           >
             المعروضة
           </Link>
         )}
         <Link
           href={`${basePath}?${type ? `type=${type}&` : ""}hidden=1`}
-          className={`px-5 py-2 rounded-lg font-medium transition ${
-            hidden ? "bg-navy text-white" : "bg-white text-slate-600 border border-line"
-          }`}
+          className={`tab ${hidden ? "is-on" : ""}`}
         >
           المحذوفة
         </Link>
@@ -190,7 +182,7 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
               <h3 className="font-bold text-slate-900 line-clamp-1">
                 {property.title}
                 {property.is_active === false && (
-                  <span className="bg-red-50 text-red-600 text-xs font-medium rounded-full px-2 py-1 ms-2">
+                  <span className="badge badge-danger py-1 ms-2">
                     انتهى
                   </span>
                 )}

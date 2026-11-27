@@ -137,11 +137,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
         {chosen.map((city) => (
           <span
             key={city.id}
-            className={`flex items-center gap-2 rounded-full border py-1 ps-3 pe-1 text-sm font-medium ${
-              savedIds.includes(city.id)
-                ? "border-navy bg-navy text-white"
-                : "border-dashed border-gold-deep bg-gold/10 text-gold-deep"
-            }`}
+            className={`chip py-1 ps-3 pe-1 ${savedIds.includes(city.id) ? "is-on" : ""}`}
           >
             {city.name}
             {!(city.dealapp && city.aqar) && (

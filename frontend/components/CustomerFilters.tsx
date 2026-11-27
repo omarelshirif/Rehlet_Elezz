@@ -139,9 +139,7 @@ export default function CustomerFilters({ options, values, keep }: Props) {
                       apply({ phone: choice.value });
                       close();
                     }}
-                    className={`flex justify-between gap-6 rounded-lg px-3 py-2 text-right text-sm font-medium transition ${
-                      selected ? "bg-navy text-white" : "text-slate-700 hover:bg-slate-100"
-                    }`}
+                    className={`option flex justify-between gap-6 ${selected ? "is-on" : ""}`}
                   >
                     {choice.label}
                     {choice.count !== undefined && <span className="text-xs opacity-70">{choice.count}</span>}
@@ -184,7 +182,7 @@ export default function CustomerFilters({ options, values, keep }: Props) {
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="flex items-center gap-1 rounded-full bg-gold/15 py-1 ps-3 pe-1 text-xs font-medium text-gold-deep"
+              className="badge badge-gold-soft gap-1 py-1 ps-3 pe-1"
             >
               {chip.label}
               <button

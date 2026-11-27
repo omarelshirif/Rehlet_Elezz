@@ -28,7 +28,7 @@ export default function SourceDate({ date, addedAt }: { date: string | null; add
 
 export function SeriousBadge() {
   return (
-    <span className="inline-block bg-gold/15 text-gold-deep text-xs font-bold rounded-full px-2 py-0.5 whitespace-nowrap">
+    <span className="badge badge-gold-soft">
       طلب جاد
     </span>
   );

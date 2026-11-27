@@ -129,9 +129,7 @@ export default function ValuationReference({ data }: { data: ValuationReferenceD
                   type="button"
                   aria-pressed={view === choice.value}
                   onClick={() => setView(choice.value)}
-                  className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    view === choice.value ? "bg-navy text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
+                  className={`tab ${view === choice.value ? "is-on" : ""}`}
                 >
                   {choice.label}
                 </button>

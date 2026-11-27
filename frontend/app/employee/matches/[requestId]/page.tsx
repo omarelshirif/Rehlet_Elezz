@@ -168,9 +168,7 @@ export default async function RequestMatchesPage({
             <Link
               href={`/employee/matches/${requestId}${hrefWith({ ...keep, ours: oursOnly ? undefined : "yes" })}`}
               aria-pressed={oursOnly}
-              className={`rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
-                oursOnly ? "border-navy bg-navy text-white" : "border-line bg-white text-slate-700 hover:border-slate-400"
-              }`}
+              className={`chip ${oursOnly ? "is-on" : ""}`}
             >
               عقاراتنا فقط ({data.our_matches ?? 0})
             </Link>
@@ -212,11 +210,11 @@ export default async function RequestMatchesPage({
                   لا توجد صورة
                 </div>
               )}
-              <span className="absolute top-3 right-3 bg-navy text-gold text-xs font-bold px-3 py-1 rounded-full">
+              <span className="badge badge-navy absolute top-3 right-3 px-3 py-1">
                 توافق {Math.round(match.match_score)}%
               </span>
               {match.property.is_agency_property && (
-                <span className="absolute top-3 left-3 bg-gold text-navy text-xs font-bold px-3 py-1 rounded-full">
+                <span className="badge badge-gold absolute top-3 left-3 px-3 py-1">
                   من عقاراتنا
                 </span>
               )}
@@ -226,14 +224,14 @@ export default async function RequestMatchesPage({
                 {match.property.title}
               </h3>
               {(match.property.listing_kind === "owner" || match.property.listing_kind === "broker") && (
-                <span className="self-start bg-gold/15 text-gold-deep text-xs font-bold rounded-full px-2 py-1">
+                <span className="badge badge-gold-soft self-start py-1">
                   {match.property.listing_kind === "owner"
                     ? "عقار مالك"
                     : `عقار وسيط${match.property.commission_share ? ` · ${match.property.commission_share}% من السعي` : ""}`}
                 </span>
               )}
               {match.property.is_active === false && (
-                <span className="self-start bg-red-50 text-red-600 text-xs font-medium rounded-full px-2 py-1">
+                <span className="badge badge-danger self-start py-1">
                   انتهى الإعلان عند المصدر
                 </span>
               )}
