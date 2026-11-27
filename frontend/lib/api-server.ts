@@ -251,3 +251,19 @@ export async function getStoredUsername(): Promise<string | null> {
   const cookieStore = await cookies();
   return cookieStore.get("username")?.value || null;
 }
+
+/**
+ * Sends someone who is already signed in away from the sign-in and sign-up pages: staff to
+ * their panel, anyone else to their account. The session is asked of Django rather than read
+ * off the cookies, because cookies outlive a session (after a password change, say) and a
+ * redirect on those alone would bounce between the account page and the sign-in page.
+ */
+export async function sendSignedInHome(): Promise<void> {
+  if (!(await hasSessionCookies())) return;
+  try {
+    await apiServerFetch("/me/");
+  } catch {
+    return;
+  }
+  redirect((await isStoredStaff()) ? "/employee" : "/account");
+}
