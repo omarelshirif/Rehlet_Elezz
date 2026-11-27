@@ -58,10 +58,26 @@ class MarketingSyncTests(APITestCase):
         owner = Property.objects.get(external_id="a" * 24)
         broker = Property.objects.get(external_id="c" * 24)
         self.assertEqual((owner.listing_kind, owner.district, owner.price_value), (Property.OWNER, "الملقا", 400000))
-        self.assertIsNone(owner.advertiser_phone)  # an owner's number is for subscribers only
+        self.assertIsNone(owner.advertiser_phone)  # DealApp keeps it until the owner accepts our proposal
         self.assertEqual((broker.listing_kind, broker.commission_share), (Property.BROKER, 50))
         self.assertIn("ad-details", broker.link)
         self.assertFalse(Property.objects.filter(external_id="b" * 24).exists())
+
+    def test_saves_the_owner_number_once_dealapp_hands_it_over(self):
+        accepted = {**entry("a" * 24, Property.OWNER), "ownerPhone": "+966501234567", "createdBy": {"name": "فهد"}}
+        hidden = {**entry("d" * 24, Property.OWNER), "ownerPhone": None, "createdBy": {"name": "سعد"}}
+        self.run_sync(owners=[page([accepted, hidden])], brokers=[page([])])
+        owner = Property.objects.get(external_id="a" * 24)
+        self.assertEqual((owner.advertiser_phone, owner.advertiser_name), ("+966501234567", "فهد"))
+        waiting = Property.objects.get(external_id="d" * 24)
+        self.assertEqual((waiting.advertiser_phone, waiting.advertiser_name), (None, None))
+
+    def test_a_later_read_without_the_number_keeps_the_saved_one(self):
+        accepted = {**entry("a" * 24, Property.OWNER), "ownerPhone": "0501234567"}
+        self.run_sync(owners=[page([accepted])], brokers=[page([])])
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER)])], brokers=[page([])])
+        self.assertEqual(Property.objects.get(external_id="a" * 24).advertiser_phone, "+966501234567")
 
     def test_a_broker_listing_already_synced_as_an_ad_becomes_a_broker_listing(self):
         Property.objects.create(title="t", external_id="c" * 24, city="الرياض", purpose="للبيع", property_type="شقة")

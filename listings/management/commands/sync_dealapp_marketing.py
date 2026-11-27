@@ -116,7 +116,13 @@ def listing_fields(kind, item, list_page):
             **({"advertiser_phone": normalize_phone(advertiser["phone"])} if advertiser.get("phone") else {}),
             **responsible_contact(rega),
         })
-    # An owner's number is for DealApp subscribers only and isn't in the list: nothing to store.
+    else:
+        # DealApp hands an owner's number over only once the owner accepted this account's
+        # marketing proposal; until then the list has it empty.
+        phone = normalize_phone(item.get("ownerPhone"))
+        if phone:
+            name = str((item.get("createdBy") or {}).get("name") or "").strip()
+            fields.update({"advertiser_phone": phone, **({"advertiser_name": name[:255]} if name else {})})
     return fields
 
 
