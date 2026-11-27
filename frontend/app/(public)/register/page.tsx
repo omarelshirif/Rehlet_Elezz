@@ -54,36 +54,43 @@ export default function RegisterPage() {
         </p>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="block text-sm font-medium text-slate-600 mb-1">
+            <label htmlFor="register-username" className="block text-sm font-medium text-slate-600 mb-1">
               اسم المستخدم
             </label>
             <input
+              id="register-username"
               type="text"
               required
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="field w-full"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-600 mb-1">
+            <label htmlFor="register-email" className="block text-sm font-medium text-slate-600 mb-1">
               البريد الإلكتروني
             </label>
             <input
+              id="register-email"
               type="email"
               required
+              autoComplete="email"
+              dir="ltr"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="field w-full"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-600 mb-1">
+            <label htmlFor="register-password" className="block text-sm font-medium text-slate-600 mb-1">
               كلمة المرور
             </label>
             <input
+              id="register-password"
               type="password"
               required
+              autoComplete="new-password"
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}

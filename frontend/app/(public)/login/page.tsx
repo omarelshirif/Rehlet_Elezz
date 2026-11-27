@@ -57,24 +57,28 @@ export default function LoginPage({
         )}
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="block text-sm font-medium text-slate-600 mb-1">
+            <label htmlFor="login-username" className="block text-sm font-medium text-slate-600 mb-1">
               اسم المستخدم
             </label>
             <input
+              id="login-username"
               type="text"
               required
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="field w-full"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-600 mb-1">
+            <label htmlFor="login-password" className="block text-sm font-medium text-slate-600 mb-1">
               كلمة المرور
             </label>
             <input
+              id="login-password"
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="field w-full"
