@@ -89,6 +89,9 @@ def filter_match_list(queryset, params, prefix="", our_ids=None):
 
     if params.get('serious') == 'yes':
         queryset = queryset.filter(is_serious=True)
+    # Our own requests: taken by staff, sent from the site or from WhatsApp, not read off a source.
+    if params.get('own') == 'yes':
+        queryset = queryset.filter(is_agency_request=True)
     if params.get('ours') == 'yes':
         queryset = queryset.filter(matches_our_listing(our_ids))
 
@@ -112,7 +115,7 @@ def filter_match_list(queryset, params, prefix="", our_ids=None):
 
 def is_filtered(params):
     return any(params.get(name) for name in (
-        'type', 'category', 'city', 'district', 'date_from', 'date_to', 'sent', 'serious', 'identity', 'ours',
+        'type', 'category', 'city', 'district', 'date_from', 'date_to', 'sent', 'serious', 'identity', 'ours', 'own',
         'score_min', 'score_max', 'count_min', 'count_max',
     ))
 
@@ -137,6 +140,7 @@ def match_filter_options(queryset, cache_key='match-filter-options'):
             'cities': grouped(Coalesce('city', Value(''))),
             'districts': _counted(sorted(districts.items(), key=lambda row: row[0])),
             'identities': grouped(Coalesce('customer__identity', Value(''))),
+            'own_requests': queryset.order_by().filter(is_agency_request=True).count(),
         }
 
     if not settings.COUNT_CACHE_SECONDS or cache_key is None:

@@ -338,6 +338,11 @@ class ListFilterTests(APITestCase):
             PropertyRequest.objects.create(
                 customer=customer, purpose="للبيع", request_type="شراء", property_type=kind, city="الرياض", district=district,
             )
+        ours = PropertyRequest.objects.get(property_type="أرض")
+        PropertyRequest.objects.exclude(pk=ours.pk).update(is_agency_request=False)
+        own = self.client.get("/api/employee/requests/?own=yes").data
+        self.assertEqual([row["id"] for row in own["results"]], [ours.pk])
+        self.assertEqual(own["filter_options"]["own_requests"], 1)
         data = self.client.get("/api/employee/requests/?district=الملقا").data
         self.assertEqual(data["count"], 2)
         self.assertEqual(self.client.get("/api/employee/requests/?category=أرض").data["count"], 1)

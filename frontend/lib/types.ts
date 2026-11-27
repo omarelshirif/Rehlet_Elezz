@@ -491,6 +491,8 @@ export interface MatchFilterOptions {
   cities: FilterOption[];
   districts: FilterOption[];
   identities?: FilterOption[];
+  /** How many of the list's requests are our own, not read off a source. */
+  own_requests?: number;
 }
 
 export interface EmployeeMatchesResponse {

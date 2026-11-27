@@ -9,6 +9,7 @@ export const MATCH_FILTERS = [
   "sent",
   "serious",
   "ours",
+  "own",
   "identity",
   "score_min",
   "score_max",

@@ -88,6 +88,7 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
   };
 
   const identities = listOf(values.identity).filter((value) => identityLabel(value));
+  const ownCount = options.own_requests ?? 0;
 
   const chips = [
     ...(["type", "category", "city", "district"] as const).flatMap((name) =>
@@ -118,6 +119,9 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
       : []),
     ...(values.ours === "yes"
       ? [{ key: "ours", label: "عقاراتنا فقط", remove: () => apply({ ours: undefined }) }]
+      : []),
+    ...(values.own === "yes"
+      ? [{ key: "own", label: "طلباتنا فقط", remove: () => apply({ own: undefined }) }]
       : []),
     ...(sentLabel(values.sent)
       ? [{ key: "sent", label: sentLabel(values.sent) ?? "", remove: () => apply({ sent: undefined }) }]
@@ -159,6 +163,20 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
             }`}
           >
             عقاراتنا فقط ({oursCount})
+          </button>
+        )}
+        {(ownCount > 0 || values.own === "yes") && (
+          <button
+            type="button"
+            aria-pressed={values.own === "yes"}
+            onClick={() => apply({ own: values.own === "yes" ? undefined : "yes" })}
+            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
+              values.own === "yes"
+                ? "border-gold bg-gold text-navy"
+                : "border-gold/60 bg-gold/10 text-gold-deep hover:border-gold"
+            }`}
+          >
+            طلباتنا فقط ({ownCount})
           </button>
         )}
         {checklist("type", "نوع الطلب", options.types)}
