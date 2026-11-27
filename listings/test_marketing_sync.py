@@ -72,6 +72,64 @@ class MarketingSyncTests(APITestCase):
         waiting = Property.objects.get(external_id="d" * 24)
         self.assertEqual((waiting.advertiser_phone, waiting.advertiser_name), (None, None))
 
+    def accepted_entry(self, ad_id, phone="+966501234567", owner_id="u" * 24, **more):
+        return {
+            **entry(ad_id, Property.OWNER), "ownerPhone": phone, "proposal": {"status": "ACCEPTED"},
+            "createdBy": {"_id": owner_id, "name": "فهد"}, **more,
+        }
+
+    def test_a_listing_whose_owner_accepted_our_proposal_becomes_ours(self):
+        pending = {**entry("d" * 24, Property.OWNER), "proposal": {"status": "PENDING"}}
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24), pending])], brokers=[page([])])
+        ours = Property.objects.get(external_id="a" * 24)
+        self.assertEqual((ours.listing_kind, ours.is_agency_property, ours.is_active), (Property.AD, True, True))
+        self.assertEqual(
+            (ours.owner.phone, ours.owner.name, ours.owner.identity, ours.owner.external_id),
+            ("+966501234567", "فهد", Customer.OWNER, "u" * 24),
+        )
+        waiting = Property.objects.get(external_id="d" * 24)
+        self.assertEqual((waiting.listing_kind, waiting.is_agency_property, waiting.owner), (Property.OWNER, False, None))
+
+    def test_an_owner_already_on_file_is_not_added_twice(self):
+        by_number = Customer.objects.create(name="فهد العنزي", phone="0501234567")
+        from_request = Customer.objects.create(name="سعد", external_id="v" * 24)
+        self.run_sync(owners=[page([
+            self.accepted_entry("a" * 24),
+            self.accepted_entry("d" * 24, phone="0509999999", owner_id="v" * 24),
+        ])], brokers=[page([])])
+        self.assertEqual(Property.objects.get(external_id="a" * 24).owner, by_number)
+        from_request.refresh_from_db()
+        self.assertEqual(Property.objects.get(external_id="d" * 24).owner, from_request)
+        self.assertEqual((from_request.phone, from_request.phone_pulled_at), ("+966509999999", None))
+        self.assertEqual(Customer.objects.count(), 2)
+
+    def test_ours_stays_ours_after_it_leaves_dealapp_list(self):
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        ours = Property.objects.get(external_id="a" * 24)
+        self.assertEqual((ours.listing_kind, ours.is_agency_property, ours.is_active), (Property.AD, True, True))
+        # Back on the list without the accepted proposal: it is not handed back to the owners' list.
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        ours.refresh_from_db()
+        self.assertEqual((ours.listing_kind, ours.is_agency_property), (Property.AD, True))
+
+    def test_moving_to_ours_moves_its_matches_to_the_ads_list(self):
+        request_obj = PropertyRequest.objects.create(
+            customer=Customer.objects.create(name="C", phone="0590000888"),
+            purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
+        )
+        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER)])], brokers=[page([])])
+        Property.objects.filter(external_id="a" * 24).update(image_count=1)
+        run_pending_matches()
+        request_obj.refresh_from_db()
+        self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (1, 0))
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24)])], brokers=[page([])])
+        request_obj.refresh_from_db()
+        self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (0, 1))
+
     def test_a_later_read_without_the_number_keeps_the_saved_one(self):
         accepted = {**entry("a" * 24, Property.OWNER), "ownerPhone": "0501234567"}
         self.run_sync(owners=[page([accepted])], brokers=[page([])])

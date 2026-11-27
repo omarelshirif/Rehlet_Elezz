@@ -5,6 +5,10 @@ listings ("عقارات الوسطاء") are brokers offering a share of the com
 Both are saved as properties, so the smart matching treats them like any other listing, and
 the match lists can show each kind on its own.
 
+An owner's listing whose owner accepted this account's marketing proposal becomes one of our
+own listings, with the owner as its customer. From then on it is staff's to end: leaving
+DealApp's list no longer ends it, and it is never handed back to the owners' list.
+
 Each hourly run reads only what's new. Once a day a run reads both lists to the end, and
 listings that left a list are taken out: an owner's listing ends, and a broker's goes back to
 being an ordinary ad, which the daily source check then confirms or ends. Each city keeps its
@@ -24,8 +28,10 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import OperationalError
 from django.utils import timezone
 
+from listings.customers import claim_phone, customer_for_phone
 from listings.listing_kind import kind_offered
-from listings.models import Property, PropertyImage, SyncProgress
+from listings.matcher import refresh_latest_match
+from listings.models import Customer, Property, PropertyImage, PropertyMatch, SyncProgress
 from listings.phones import normalize_phone
 from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
@@ -126,6 +132,26 @@ def listing_fields(kind, item, list_page):
     return fields
 
 
+def accepted(item):
+    """Whether the owner took this account's marketing proposal: the listing is ours to market."""
+    proposal = item.get("proposal")
+    return isinstance(proposal, dict) and str(proposal.get("status") or "").upper() == "ACCEPTED"
+
+
+def owner_customer(item, phone):
+    """The owner as a customer of ours. The number is who a customer is, so one already on
+    file under it is the same person."""
+    creator = item.get("createdBy") or {}
+    name = str(creator.get("name") or "").strip()[:200] or "عميل"
+    client_id = str(creator.get("_id") or "")
+    known = Customer.objects.filter(external_id=client_id).first() if client_id else None
+    if known and not known.phone:
+        # Already here from a request of theirs, which came without the number.
+        return claim_phone(known, phone) or known
+    new_id = {"external_id": client_id} if client_id and not known else {}
+    return customer_for_phone(phone, name, "dealapp", customer_type="owner", identity=Customer.OWNER, **new_id)
+
+
 class Command(BaseCommand):
     help = "سحب عقارات الملاك وعقارات الوسطاء من ديل أب في المدن المختارة"
     # The city being pulled; handle() sets it for each chosen city in turn.
@@ -143,6 +169,7 @@ class Command(BaseCommand):
         self.limit = options.get("limit")
         self.item_errors = Counter()
         self.photo_failures = Counter()
+        self.moved_to_ours = 0
         cities = selected_cities(DEALAPP)
         if not cities:
             self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
@@ -157,6 +184,8 @@ class Command(BaseCommand):
                     break
 
         summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
+        if self.moved_to_ours:
+            summary += f" | انتقل لعقاراتنا بعد قبول المالك: {self.moved_to_ours}"
         if self.item_errors:
             summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
         if self.photo_failures:
@@ -267,7 +296,22 @@ class Command(BaseCommand):
 
     def _save(self, client, kind, ad_id, item, list_page):
         fields = listing_fields(kind, item, list_page)
+        moved = False
+        if kind == Property.OWNER:
+            current = Property.objects.filter(external_id=ad_id).values("listing_kind", "is_agency_property").first()
+            if accepted(item):
+                # Ours from here on: with our own listings, which are a tab of the ads page.
+                fields.update({"listing_kind": Property.AD, "is_agency_property": True})
+                if fields.get("advertiser_phone"):
+                    fields["owner"] = owner_customer(item, fields["advertiser_phone"])
+                moved = current is None or current["listing_kind"] != Property.AD
+            elif current and current["is_agency_property"]:
+                fields["listing_kind"] = Property.AD  # already ours: it stays with our listings
         prop, created = Property.objects.update_or_create(external_id=ad_id, defaults=fields)
+        if moved:
+            self.moved_to_ours += 1
+            # Each match list counts one kind of listing, and this one just changed lists.
+            refresh_latest_match(set(PropertyMatch.objects.filter(property=prop).values_list("request_id", flat=True)))
         if "images" not in prop.staff_edited_fields:
             # Every photo on the listing; a later run fills in any that didn't download.
             names = list(prop.images.values_list("image", flat=True))
