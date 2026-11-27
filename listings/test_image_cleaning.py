@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.test import SimpleTestCase, TestCase, override_settings
 from PIL import Image, ImageDraw
 from rest_framework.test import APITestCase
@@ -238,6 +239,17 @@ class CheckImagesTests(StoredPhotoTestCase):
                 image_cleaning.check_images([image])
         self.assertEqual(PropertyImage.objects.get(pk=image.pk).clean_status, PropertyImage.UNCHECKED)
 
+    def test_no_copy_is_left_behind_when_the_outcome_cannot_be_recorded(self):
+        image = self.photo()
+        folder = os.path.join(MEDIA, "properties", "cleaned")
+        os.makedirs(folder, exist_ok=True)
+        before = set(os.listdir(folder))
+        with mock.patch.object(PropertyImage.objects, "bulk_update", side_effect=OperationalError("database is locked")):
+            with self.assertRaises(OperationalError):
+                self.check([image], [PHONE_BANNER])
+        self.assertEqual(set(os.listdir(folder)), before)
+        self.assertEqual(PropertyImage.objects.get(pk=image.pk).clean_status, PropertyImage.UNCHECKED)
+
     def test_deleting_the_photo_deletes_its_cleaned_copy_too(self):
         image = self.photo()
         self.check([image], [PHONE_BANNER])
@@ -396,6 +408,13 @@ class CleanImagesCommandTests(StoredPhotoTestCase):
         self.run_command()
         _, reader = self.run_command()
         reader.assert_not_called()
+
+    def test_a_busy_database_puts_the_photos_off_to_the_next_run(self):
+        image = self.photo()
+        with mock.patch.object(PropertyImage.objects, "bulk_update", side_effect=OperationalError("database is locked")):
+            output, _ = self.run_command()
+        self.assertIn("تأجلت لانشغال قاعدة البيانات: 1", output)
+        self.assertEqual(PropertyImage.objects.get(pk=image.pk).clean_status, PropertyImage.UNCHECKED)
 
     def test_it_fails_loudly_when_the_reader_cannot_run(self):
         self.photo()

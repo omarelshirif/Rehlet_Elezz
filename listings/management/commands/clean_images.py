@@ -5,6 +5,7 @@ from collections import Counter
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
 
 from listings.image_cleaning import check_images
 from listings.image_reader import ReaderUnavailable
@@ -56,6 +57,7 @@ class Command(BaseCommand):
             return
         ids = waiting_photo_ids(limit)
         found = Counter()
+        skipped = 0
         for start in range(0, len(ids), ROUND):
             images = PropertyImage.objects.filter(id__in=ids[start:start + ROUND], clean_status=PropertyImage.UNCHECKED)
             try:
@@ -65,10 +67,14 @@ class Command(BaseCommand):
                     raise CommandError(f"قارئ النصوص في ويندوز غير متاح ({error})") from error
                 self.stdout.write(f"توقف القارئ في منتصف الفحص ({error})")
                 break
+            except DatabaseError:
+                # A sync held the database too long: these photos stay unchecked for the next run.
+                skipped += len(images)
+                continue
             found.update(image.clean_status for image in checked)
         left = PropertyImage.objects.filter(clean_status=PropertyImage.UNCHECKED).count()
         self.stdout.write(
             f"صور مفحوصة: {sum(found.values())} | أزيلت بيانات المعلن: {found[PropertyImage.CLEANED]}"
             f" | إعلانات مخفية: {found[PropertyImage.ADVERT]} | تعذرت قراءتها: {found[PropertyImage.UNREADABLE]}"
-            f" | الباقي: {left}"
+            f" | الباقي: {left}" + (f" | تأجلت لانشغال قاعدة البيانات: {skipped}" if skipped else "")
         )

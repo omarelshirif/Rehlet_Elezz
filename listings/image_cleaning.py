@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db import DatabaseError
 from PIL import Image, ImageDraw, ImageFilter
 
 from .image_reader import ReaderUnavailable, read_photos
@@ -267,7 +268,14 @@ def check_images(images, workers=1):
     readings = read_photos(paths, workers)
     for image, path, lines in zip(images, paths, readings):
         image.clean_status = _check_one(image, path, lines)
-    PropertyImage.objects.bulk_update(images, ["clean_status", "cleaned_image"])
+    try:
+        PropertyImage.objects.bulk_update(images, ["clean_status", "cleaned_image"])
+    except DatabaseError:
+        # Nothing was recorded, so the copies just saved belong to no photo: none is left behind.
+        for image in images:
+            if image.cleaned_image:
+                image.cleaned_image.delete(save=False)
+        raise
     return images
 
 
