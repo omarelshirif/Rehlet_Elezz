@@ -24,8 +24,9 @@ CLEAN, CLEANED, ADVERT = PropertyImage.CLEAN, PropertyImage.CLEANED, PropertyIma
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 _LETTERS = str.maketrans("أإآىة", "اااية")
-# A phone, a licence or a commercial-register number: nine digits or more once joined.
-_LONG_NUMBER = re.compile(r"\d{9,}")
+# A phone, a licence or a commercial-register number: nine to fourteen digits once joined. A
+# land parcel's id on a plan is longer than that.
+_LONG_NUMBER = re.compile(r"(?<!\d)\d{9,14}(?!\d)")
 _BETWEEN_DIGITS = re.compile(r"(?<=\d)[\s\-]+(?=\d)")
 # A map's coordinates and a deed's areas are long numbers too, and nobody can be phoned on them.
 _DECIMAL = re.compile(r"\d+\.\d+")
@@ -44,6 +45,7 @@ MAX_CUT = 0.42        # more than this much cut away, or...
 MAX_BLURRED = 0.22    # ...this much blurred, and the picture is an advert, not a photo
 MAX_LINES = 10        # a picture with this many lines of writing is an advert or a document
 MAX_WRITING = 0.10    # and so is one with this much of it covered in writing
+FLAT_SHARE = 0.6      # this much of a picture in one colour, and it is a card, not a photo
 MIN_SIDE = 120        # a cut that leaves less than this many pixels leaves nothing worth showing
 AQAR_BAR = (76, 76, 75)  # the grey Aqar pads a photo with, where it puts the advertiser's logo
 BLACK_BAR = (4, 4, 4)    # what a phone screenshot is padded with
@@ -93,7 +95,7 @@ def merged(lines):
                       * max(min(box[3], held[3]) - max(box[1], held[1]), 0))
             smaller = min(_area(box), _area(held))
             if smaller and shared > smaller * 0.5:
-                other["text"] += " " + line["text"]
+                other["text"] += " | " + line["text"]  # not a space: two numbers must not read as one
                 other["box"] = (min(box[0], held[0]), min(box[1], held[1]), max(box[2], held[2]), max(box[3], held[3]))
                 break
         else:
@@ -151,7 +153,7 @@ def plan_for(lines, width, height, frame=None, logo_bar=False):
                 continue
             for hit in middle:
                 reach = (hit[3] - hit[1]) * 1.2
-                if box[1] < hit[3] + reach and box[3] > hit[1] - reach and box[0] < hit[2] and box[2] > hit[0]:
+                if box[1] < hit[3] + reach and box[3] > hit[1] - reach and box[0] < hit[2] + reach and box[2] > hit[0] - reach:
                     middle.append(box)
                     grew = True
                     break
@@ -215,21 +217,35 @@ def cleaned_copy(picture, plan):
     result = picture.convert("RGB")
     for box in plan.blurs:
         tall = box[3] - box[1]
-        grow = max(round(tall * 0.35), 6)
+        # Well past the line itself: on a sign the reader often gets the office's name and
+        # misses the number under it, or the other way round.
+        up_down = max(round(tall * 2.5), 12)
+        sideways = max(tall, round((box[2] - box[0]) * 0.3), 8)
         area = (
-            max(box[0] - grow, 0), max(box[1] - grow, 0),
-            min(box[2] + grow, result.width), min(box[3] + grow, result.height),
+            max(box[0] - sideways, 0), max(box[1] - up_down, 0),
+            min(box[2] + sideways, result.width), min(box[3] + up_down, result.height),
         )
         patch = result.crop(area)
         # Down to a few blocks and back up: nothing of the letters survives, only the colours.
-        blocks = (max(patch.width // max(tall, 8), 2), max(patch.height // max(tall, 8), 2))
+        blocks = (max(patch.width // max(tall * 2, 16), 2), max(patch.height // max(tall * 2, 16), 2))
         smooth = patch.resize(blocks, Image.BILINEAR).resize(patch.size, Image.BICUBIC)
         mask = Image.new("L", patch.size, 0)
-        edge = max(grow // 2, 2)
+        edge = max(tall // 4, 3)
         ImageDraw.Draw(mask).rectangle((edge, edge, patch.width - edge, patch.height - edge), fill=255)
         mask = mask.filter(ImageFilter.GaussianBlur(edge / 2))
         result.paste(smooth, area[:2], mask)
     return result.crop(plan.box)
+
+
+def is_flat_graphic(picture):
+    """True for a card or a logo on a plain background: most of it is one colour, which no
+    photo of a room or a building is."""
+    small = picture.convert("RGB").resize((64, 64))
+    shades = {}
+    for red, green, blue in small.getdata():
+        shade = (red >> 4, green >> 4, blue >> 4)
+        shades[shade] = shades.get(shade, 0) + 1
+    return max(shades.values()) >= 64 * 64 * FLAT_SHARE
 
 
 def _our_own(text):
@@ -266,6 +282,8 @@ def _check_one(image, path, lines):
             plan = plan_for(lines, picture.width, picture.height, frame, logo_bar)
             if plan.status != CLEANED:
                 return plan.status
+            if plan.blurs and is_flat_graphic(picture):
+                return ADVERT  # an office's logo card: blurring its name leaves nothing to show
             buffer = io.BytesIO()
             cleaned_copy(picture, plan).save(buffer, "JPEG", quality=90)
     except (OSError, ValueError, Image.DecompressionBombError):

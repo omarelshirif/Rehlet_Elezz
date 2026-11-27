@@ -52,6 +52,7 @@ class AdvertiserTextTests(SimpleTestCase):
         for text in (
             "غرفة نوم ٤", "4 أدوار مكتبية وقبو مواقف", "المساحة 600 م2", "السعر 1,250,000 ريال",
             "عقار AQAR", "wasalf.com 9", "sa.aqar.fm", "N.2700124.42 E.679822.14", "24.713552, 46.675297", "1111111111", "Bathroom 3",
+            "7039576281800000",  # a land parcel's id on a plan
         ):
             self.assertFalse(is_advertiser_text(text), text)
 
@@ -84,6 +85,10 @@ class PlanTests(SimpleTestCase):
         plan = plan_for(lines, WIDTH, HEIGHT)
         self.assertEqual((plan.status, plan.box), ("cleaned", (0, 0, WIDTH, HEIGHT)))
         self.assertCountEqual(plan.blurs, [(100, 285, 190, 300), (100, 250, 300, 280)])
+
+    def test_the_rest_of_a_caught_line_beside_it_is_blurred_too(self):
+        lines = [line("للعقارات", 180, 290, 250, 315), line("العامودي", 262, 292, 340, 316)]
+        self.assertCountEqual(plan_for(lines, WIDTH, HEIGHT).blurs, [(180, 290, 250, 315), (262, 292, 340, 316)])
 
     def test_the_same_line_read_by_both_languages_counts_once(self):
         lines = [line("0502308535", 100, 285, 190, 300), line("0502308535", 101, 286, 191, 300)]
@@ -148,6 +153,20 @@ class PictureTests(SimpleTestCase):
         self.assertEqual(copy.getpixel((20, 20)), (200, 180, 160))
         self.assertEqual(picture.tobytes(), before)
 
+    def test_the_blur_reaches_the_line_under_the_one_that_was_read(self):
+        # The reader caught the office's name on a sign and missed the number under it.
+        picture = Image.new("RGB", (WIDTH, HEIGHT), (200, 180, 160))
+        ImageDraw.Draw(picture).rectangle((120, 305, 280, 325), fill=(0, 0, 0))
+        plan = image_cleaning.Plan(status="cleaned", box=(0, 0, WIDTH, HEIGHT), blurs=[(100, 270, 300, 300)])
+        self.assertNotEqual(cleaned_copy(picture, plan).getpixel((200, 315)), (0, 0, 0))
+
+    def test_a_logo_card_is_told_from_a_photo(self):
+        card = Image.new("RGB", (WIDTH, HEIGHT), (134, 92, 60))
+        ImageDraw.Draw(card).rectangle((150, 250, 250, 330), fill=(255, 255, 255))
+        self.assertTrue(image_cleaning.is_flat_graphic(card))
+        photo = Image.linear_gradient("L").resize((WIDTH, HEIGHT)).convert("RGB")
+        self.assertFalse(image_cleaning.is_flat_graphic(photo))
+
 
 @override_settings(MEDIA_ROOT=MEDIA)
 class StoredPhotoTestCase(TestCase):
@@ -193,6 +212,13 @@ class CheckImagesTests(StoredPhotoTestCase):
             self.assertEqual(image.clean_status, status)
             self.assertFalse(image.cleaned_image)
             self.assertTrue(image.get_url().endswith(image.image.name))
+
+    def test_a_logo_card_with_the_offices_name_on_it_is_hidden_not_blurred(self):
+        image = self.photo(data=photo_bytes(colour=(134, 92, 60)))
+        self.check([image], [line("عصر الخير للخدمات العقارية", 100, 290, 300, 315)])
+        image.refresh_from_db()
+        self.assertEqual(image.clean_status, PropertyImage.ADVERT)
+        self.assertFalse(image.cleaned_image)
 
     def test_a_file_that_is_not_a_picture_is_recorded_as_unreadable(self):
         image = self.photo(data=b"not a picture")
