@@ -19,7 +19,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
       <h2 className="text-xl font-bold text-navy mb-3">
         {title} <span className="text-slate-500 font-medium">({count})</span>
       </h2>
-      <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">{children}</div>
+      <div className="card overflow-x-auto">{children}</div>
     </section>
   );
 }
@@ -79,10 +79,10 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         رجوع لكل العملاء
       </Link>
 
-      <div className="mt-3 mb-6 bg-white rounded-xl shadow-sm border border-line p-6">
+      <div className="card mt-3 mb-6 p-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <h1 className="text-2xl font-bold text-navy mb-2">
+            <h1 className="page-title mb-2">
               <CustomerNameEditor key={customer.name} customerId={customer.id} initialName={customer.name} />
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
@@ -97,7 +97,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
             <div className="flex gap-2 flex-wrap">
               <a
                 href={`tel:${customer.phone}`}
-                className="bg-navy text-white rounded-lg px-5 py-2 font-bold hover:bg-slate-800 transition"
+                className="btn btn-primary"
               >
                 اتصال
               </a>
@@ -162,8 +162,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-8">
         {stats.map((stat) => (
-          <div key={stat.label} className="bg-white rounded-xl shadow-sm border border-line p-4 text-center">
-            <div className="text-2xl font-bold text-navy">{stat.value}</div>
+          <div key={stat.label} className="card p-4 text-center">
+            <div className="page-title">{stat.value}</div>
             <div className="text-xs font-medium text-slate-500 mt-1">{stat.label}</div>
           </div>
         ))}

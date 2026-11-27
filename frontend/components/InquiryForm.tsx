@@ -70,7 +70,7 @@ export default function InquiryForm({ propertyId }: { propertyId: number }) {
 
   if (status === "sent") {
     return (
-      <div className="bg-green-50 border border-green-200 text-green-700 rounded-lg p-4 font-medium text-center">
+      <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg p-4 font-medium text-center">
         تم إرسال استفسارك بنجاح، سيتواصل معك فريقنا قريباً.
         {account && (
           <Link href="/account/inquiries" className="block mt-2 underline">
@@ -90,7 +90,7 @@ export default function InquiryForm({ propertyId }: { propertyId: number }) {
         placeholder="الاسم"
         value={name}
         onChange={(e) => setName(e.target.value)}
-        className="border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+        className="field"
       />
       <input
         type="tel"
@@ -99,7 +99,7 @@ export default function InquiryForm({ propertyId }: { propertyId: number }) {
         placeholder="رقم الجوال"
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
-        className="border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+        className="field"
       />
       <textarea
         required
@@ -108,7 +108,7 @@ export default function InquiryForm({ propertyId }: { propertyId: number }) {
         value={message}
         onChange={(e) => setMessage(e.target.value)}
         rows={3}
-        className="border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+        className="field"
       />
       {status === "error" && (
         <p role="alert" className="text-red-600 text-sm font-medium">
@@ -118,7 +118,7 @@ export default function InquiryForm({ propertyId }: { propertyId: number }) {
       <button
         type="submit"
         disabled={status === "sending"}
-        className="bg-navy text-white font-bold rounded-lg py-2.5 hover:bg-slate-800 transition disabled:opacity-50"
+        className="btn btn-primary"
       >
         {status === "sending" ? "جارِ الإرسال..." : "إرسال الاستفسار"}
       </button>

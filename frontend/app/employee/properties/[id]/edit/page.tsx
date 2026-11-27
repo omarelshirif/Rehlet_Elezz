@@ -94,7 +94,7 @@ export default async function EditPropertyPage({
     <div className="container mx-auto px-4 py-10">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center justify-between mb-6 gap-3 flex-wrap">
-          <h1 className="text-2xl font-bold text-navy">تعديل العقار</h1>
+          <h1 className="page-title">تعديل العقار</h1>
           <Link href={`/employee/properties/${id}`} className="text-navy font-medium underline">
             رجوع للعقار
           </Link>

@@ -36,9 +36,9 @@ export default function ListSearch({ placeholder, q, keep = {}, assigned }: Prop
           name="q"
           defaultValue={q}
           placeholder={placeholder}
-          className="flex-1 border border-line rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-gold"
+          className="field flex-1"
         />
-        <button type="submit" className="px-5 py-2 rounded-lg font-bold bg-navy text-white hover:bg-slate-800 transition">
+        <button type="submit" className="btn btn-primary">
           بحث
         </button>
       </form>

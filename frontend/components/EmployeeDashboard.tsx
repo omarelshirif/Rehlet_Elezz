@@ -58,7 +58,7 @@ function Total({ label, value, note, href }: { label: string; value: number; not
           <span className="block font-medium text-navy">{label}</span>
           <span className="block text-sm text-slate-500">{note}</span>
         </span>
-        <span className="text-2xl font-bold tabular-nums text-navy">{number(value)}</span>
+        <span className="page-title tabular-nums">{number(value)}</span>
       </Link>
     </li>
   );
@@ -96,7 +96,7 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
     <div className="container mx-auto px-4 py-10">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-navy">لوحة التحكم</h1>
+          <h1 className="page-title">لوحة التحكم</h1>
           <p className="mt-1 text-slate-500">{longDate(stats.today)}</p>
         </div>
         <div className="flex gap-2">
@@ -108,7 +108,7 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
           </Link>
           <Link
             href="/employee/requests/new"
-            className="rounded-lg bg-gold px-4 py-2 text-sm font-bold text-navy transition hover:opacity-90"
+            className="btn btn-accent btn-sm hover:opacity-90"
           >
             إضافة طلب
           </Link>
@@ -128,7 +128,7 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <section className="rounded-xl border border-line bg-white p-5 lg:col-span-2" aria-labelledby="new-today">
+        <section className="card p-5 lg:col-span-2" aria-labelledby="new-today">
           <h2 id="new-today" className="mb-4 font-sans! text-lg font-bold text-navy">
             الجديد خلال آخر 24 ساعة
           </h2>
@@ -149,13 +149,13 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
           </div>
           <Link
             href="/employee/matches"
-            className="rounded-lg bg-gold px-4 py-2 text-center text-sm font-bold text-navy transition hover:opacity-90"
+            className="btn btn-accent btn-sm hover:opacity-90"
           >
             افتح التوافقات
           </Link>
         </section>
 
-        <section className="rounded-xl border border-line bg-white p-5 lg:col-span-2" aria-labelledby="listings-shown">
+        <section className="card p-5 lg:col-span-2" aria-labelledby="listings-shown">
           <div className="mb-4 flex items-baseline justify-between gap-3">
             <h2 id="listings-shown" className="font-sans! text-lg font-bold text-navy">
               عقارات العملاء المعروضة
@@ -185,7 +185,7 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
         </section>
 
         <div className="flex flex-col gap-4">
-          <section className="rounded-xl border border-line bg-white px-5 py-2" aria-label="الإجماليات">
+          <section className="card px-5 py-2" aria-label="الإجماليات">
             <ul>
               <Total
                 label="الطلبات النشطة"
@@ -208,7 +208,7 @@ export default function EmployeeDashboard({ stats, alerts }: Props) {
             </ul>
           </section>
 
-          <section className="rounded-xl border border-line bg-white p-5" aria-labelledby="phone-pulls">
+          <section className="card p-5" aria-labelledby="phone-pulls">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="phone-pulls" className="font-sans! font-medium text-navy">
                 أرقام العملاء من ديل أب

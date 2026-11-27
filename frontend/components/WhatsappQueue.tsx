@@ -165,7 +165,7 @@ export default function WhatsappQueue({
 
   if (!steps) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-line p-5 mb-6">
+      <div className="card p-5 mb-6">
         <h3 className="font-bold text-navy mb-1">{heading}</h3>
         <p className="text-sm font-normal text-slate-500 mb-3">{explanation}</p>
         <ul className="max-h-56 overflow-y-auto flex flex-col gap-1 mb-4">
@@ -189,7 +189,7 @@ export default function WhatsappQueue({
           type="button"
           disabled={selected.size === 0 || busy}
           onClick={start}
-          className="px-5 py-2.5 rounded-lg font-bold bg-green-600 text-white hover:bg-green-700 transition disabled:opacity-50"
+          className="px-5 py-2.5 rounded-lg font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition disabled:opacity-50"
         >
           {busy ? "جاري التجهيز..." : `بدء الإرسال (${selected.size})`}
         </button>
@@ -201,7 +201,7 @@ export default function WhatsappQueue({
   const step = steps[position];
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-green-200 p-5 mb-6 flex flex-col gap-3">
+    <div className="bg-white rounded-xl shadow-sm border border-emerald-200 p-5 mb-6 flex flex-col gap-3">
       <h3 className="font-bold text-navy">
         {step ? `الرسالة ${position + 1} من ${steps.length}: ${step.title}` : `انتهت كل الرسائل (${steps.length})`}
       </h3>
@@ -211,7 +211,7 @@ export default function WhatsappQueue({
             type="button"
             disabled={busy}
             onClick={() => sendNow(step)}
-            className="flex-1 rounded-lg bg-green-600 py-2.5 font-bold text-white hover:bg-green-700 transition disabled:opacity-50"
+            className="flex-1 rounded-lg bg-emerald-600 py-2.5 font-bold text-white hover:bg-emerald-700 transition disabled:opacity-50"
           >
             {busy ? "جاري الإرسال..." : "إرسال للعميل الآن"}
           </button>
@@ -239,7 +239,7 @@ export default function WhatsappQueue({
           className={
             step.matchIds.length === 1 || opened
               ? "text-sm font-medium text-slate-500 underline self-start"
-              : "text-center bg-green-600 text-white rounded-lg py-2.5 font-bold hover:bg-green-700 transition"
+              : "text-center bg-emerald-600 text-white rounded-lg py-2.5 font-bold hover:bg-emerald-700 transition"
           }
         >
           {opened ? "فتح الرسالة مرة أخرى" : step.matchIds.length === 1 ? "أو افتحها في واتساب ويب وأرسلها بنفسك" : "فتح الرسالة في واتساب"}
@@ -253,7 +253,7 @@ export default function WhatsappQueue({
               type="button"
               disabled={busy}
               onClick={() => confirmSent(step)}
-              className="flex-1 rounded-lg bg-green-600 py-2.5 font-bold text-white hover:bg-green-700 transition disabled:opacity-50"
+              className="flex-1 rounded-lg bg-emerald-600 py-2.5 font-bold text-white hover:bg-emerald-700 transition disabled:opacity-50"
             >
               تم الإرسال
             </button>

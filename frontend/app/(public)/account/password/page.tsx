@@ -6,7 +6,7 @@ import { ApiError, firstFieldError } from "@/lib/api";
 import { postAsAccount } from "@/lib/account";
 
 const FIELD_CLASS =
-  "w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold";
+  "field w-full";
 
 export default function ChangePasswordPage() {
   const router = useRouter();
@@ -40,7 +40,7 @@ export default function ChangePasswordPage() {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="max-w-md bg-white rounded-xl shadow-sm border border-line p-6 flex flex-col gap-4">
+    <form onSubmit={handleSubmit} className="card max-w-md p-6 flex flex-col gap-4">
       <div>
         <label htmlFor="current-password" className="block text-sm font-medium text-slate-600 mb-1">
           كلمة المرور الحالية
@@ -74,7 +74,7 @@ export default function ChangePasswordPage() {
       <button
         type="submit"
         disabled={saving}
-        className="px-6 py-2.5 rounded-lg font-bold bg-navy text-white hover:bg-slate-800 transition disabled:opacity-60"
+        className="btn btn-primary"
       >
         تغيير كلمة المرور
       </button>

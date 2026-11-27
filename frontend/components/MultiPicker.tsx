@@ -69,7 +69,7 @@ export default function MultiPicker({ id, value, options, onChange, placeholder 
         onFocus={() => setOpen(true)}
         // Late enough for a press on an option to land first.
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+        className="field w-full"
       />
       {open && (
         <ul

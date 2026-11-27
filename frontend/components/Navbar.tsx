@@ -29,7 +29,7 @@ export default async function Navbar() {
           </Link>
           <Link
             href="/request"
-            className="px-4 py-2 rounded-lg text-sm font-bold bg-gold text-navy hover:brightness-95 transition"
+            className="btn btn-accent btn-sm"
           >
             قدّم طلبك
           </Link>
@@ -43,7 +43,7 @@ export default async function Navbar() {
               </Link>
               <Link
                 href="/register"
-                className="px-4 py-2 rounded-lg text-sm font-medium border border-line text-navy hover:bg-slate-50 transition"
+                className="btn btn-outline btn-sm"
               >
                 إنشاء حساب
               </Link>

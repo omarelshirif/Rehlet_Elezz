@@ -62,7 +62,7 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-navy">{title}</h1>
+        <h1 className="page-title">{title}</h1>
         <p className="text-slate-500 font-normal">
           {NUMBER.format(data.total_matches_found)} توافق مكتشف عبر {NUMBER.format(data.count)} طلب
           {filtered && " مطابق للبحث"}
@@ -72,7 +72,7 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
 
       <MatchFilters options={data.filter_options} values={filters} keep={listOptions} oursCount={data.our_requests} />
 
-      <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="table-head">

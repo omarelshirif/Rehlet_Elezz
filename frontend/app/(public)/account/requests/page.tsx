@@ -31,7 +31,7 @@ export default async function MyRequestsPage({
     return (
       <div className="text-center py-16">
         <p className="text-slate-500 font-medium mb-4">لا توجد طلبات مرسلة من حسابك</p>
-        <Link href="/request" className="inline-block px-6 py-2.5 rounded-lg font-bold bg-navy text-white">
+        <Link href="/request" className="btn btn-primary">
           قدم طلبًا عقاريًا
         </Link>
       </div>
@@ -55,7 +55,7 @@ export default async function MyRequestsPage({
       {data.results.length === 0 && <p className="text-center text-slate-500 font-medium py-16">لا توجد نتائج بهذه التصنيفات</p>}
       <div className="flex flex-col gap-4">
         {data.results.map((request) => (
-          <div key={request.id} className="bg-white rounded-xl shadow-sm border border-line p-5">
+          <div key={request.id} className="card p-5">
             <div className="flex items-start justify-between flex-wrap gap-2 mb-2">
               <h2 className="font-bold text-lg text-navy">
                 {request.request_type} - {request.property_type}
@@ -74,7 +74,7 @@ export default async function MyRequestsPage({
               {request.match_count > 0 ? (
                 <Link
                   href={`/account/requests/${request.id}`}
-                  className="px-4 py-2 rounded-lg font-bold text-sm bg-gold text-navy"
+                  className="btn btn-accent btn-sm"
                 >
                   العقارات المناسبة ({request.match_count})
                 </Link>

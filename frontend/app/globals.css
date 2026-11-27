@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+/*
+  The platform's design system. Everything a page needs to look like the rest is here:
+
+  Tokens     navy (text, primary actions) · gold (the one accent: the main call to action and
+             focus) · gold-deep (gold as text) · line (every border) · success / danger / warning
+             (what a state means). Type is one family at the sizes below; corners are rounded-lg
+             for controls, rounded-xl for cards and rounded-full for pills; shadow-sm lifts a card
+             and nothing else is shadowed.
+
+  Components .btn with .btn-primary (the page's main action), .btn-accent (the one action the
+             business most wants: add, send a request), .btn-outline (a second choice beside a
+             main one) or .btn-danger (delete), and .btn-sm / .btn-lg for size.
+             .field for every input, select and textarea.
+             .card for every white panel; the page adds its own padding.
+             .page-title for a page's h1.
+             .table-head for a table's heading row.
+
+  A utility class written beside one of these still wins (w-full, mt-2, p-6), so a page can place
+  and size a component without restyling it. A new look for buttons or fields is made here once.
+*/
+
 :root {
   --background: #f5f6f8;
   --foreground: #0f172a;
@@ -13,6 +34,10 @@
   --color-gold: #c9a24b;
   --color-gold-deep: #7d5d16;
   --color-line: #e2e6ec;
+  /* What a colour means, wherever it shows: done or live, refused or ended, needs a look. */
+  --color-success: #047857;
+  --color-danger: #dc2626;
+  --color-warning: #b45309;
   --font-sans: var(--font-plex-arabic), "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
 
   /* Arabic needs more room between lines than Latin, and its small sizes a little more size:
@@ -121,4 +146,55 @@ table td,
 .table-head th:not(:has(a)),
 .table-head th a {
   padding-inline: 0.625rem;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-center font-semibold transition;
+  }
+
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    @apply cursor-not-allowed opacity-50;
+  }
+
+  .btn-primary {
+    @apply bg-navy text-white hover:bg-slate-800;
+  }
+
+  .btn-accent {
+    @apply bg-gold text-navy hover:brightness-95;
+  }
+
+  .btn-outline {
+    @apply border border-line bg-white text-navy hover:bg-slate-50;
+  }
+
+  .btn-danger {
+    @apply border border-red-200 bg-white text-danger hover:bg-red-50;
+  }
+
+  .btn-sm {
+    @apply px-4 py-2 text-sm;
+  }
+
+  .btn-lg {
+    @apply px-6 py-3;
+  }
+
+  .field {
+    @apply rounded-lg border border-line bg-white px-3 py-2 text-foreground transition-colors focus:border-gold focus:ring-2 focus:ring-gold/50 focus:outline-none;
+  }
+
+  .field:disabled {
+    @apply cursor-not-allowed bg-slate-50 text-slate-500;
+  }
+
+  .card {
+    @apply rounded-xl border border-line bg-white shadow-sm;
+  }
+
+  .page-title {
+    @apply text-2xl font-bold text-navy;
+  }
 }

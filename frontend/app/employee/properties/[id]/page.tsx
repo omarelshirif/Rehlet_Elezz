@@ -90,7 +90,7 @@ export default async function EmployeePropertyDetailPage({
                 )}
                 <Link
                   href={`/employee/properties/${property.id}/edit`}
-                  className="px-4 py-2 rounded-lg font-medium bg-navy text-white hover:bg-slate-800 transition"
+                  className="btn btn-primary btn-sm"
                 >
                   تعديل
                 </Link>
@@ -106,7 +106,7 @@ export default async function EmployeePropertyDetailPage({
                 انتهى هذا الإعلان عند المصدر، ولم يعد ظاهرًا لزوار الموقع.
               </p>
             )}
-            <p className="text-2xl font-bold text-navy mt-4">
+            <p className="page-title mt-4">
               <PropertyPrice price={property.price_display} period={property.price_period} />
             </p>
             <div className="mt-2">
@@ -126,7 +126,7 @@ export default async function EmployeePropertyDetailPage({
         </div>
 
         <aside className="lg:col-span-1">
-          <div className="bg-white rounded-xl border border-line shadow-sm p-5">
+          <div className="card p-5">
             <h2 className="font-bold text-lg text-navy mb-3">تفاصيل العقار</h2>
             <dl className="grid grid-cols-1 gap-3">
               {specRows(property).map(([label, value]) => (

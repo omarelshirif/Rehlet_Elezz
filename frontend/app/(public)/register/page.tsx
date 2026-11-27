@@ -45,8 +45,8 @@ export default function RegisterPage() {
 
   return (
     <div className="container mx-auto px-4 py-16">
-      <div className="max-w-md mx-auto bg-white rounded-xl shadow-sm border border-line p-8">
-        <h1 className="text-2xl font-bold text-navy mb-2 text-center">
+      <div className="card max-w-md mx-auto p-8">
+        <h1 className="page-title mb-2 text-center">
           إنشاء حساب جديد
         </h1>
         <p className="text-sm text-slate-500 font-normal mb-6 text-center">
@@ -62,7 +62,7 @@ export default function RegisterPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
           <div>
@@ -74,7 +74,7 @@ export default function RegisterPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
           <div>
@@ -87,7 +87,7 @@ export default function RegisterPage() {
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
             <p className="text-xs text-slate-500 font-normal mt-1">
               8 أحرف على الأقل
@@ -99,7 +99,7 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={loading}
-            className="bg-navy text-white font-bold rounded-lg py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
+            className="btn btn-primary btn-lg mt-2"
           >
             {loading ? "جارِ الإنشاء..." : "إنشاء الحساب"}
           </button>

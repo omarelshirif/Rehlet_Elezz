@@ -59,12 +59,12 @@ export default async function EmployeeRequestsPage({
     <div className="container mx-auto px-4 py-10">
       <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-navy">طلبات العملاء</h1>
+          <h1 className="page-title">طلبات العملاء</h1>
           <p className="text-slate-500 font-normal">{data.count} طلب</p>
         </div>
         <Link
           href="/employee/requests/new"
-          className="bg-gold text-navy px-6 py-2.5 rounded-lg font-bold hover:brightness-95 transition"
+          className="btn btn-accent"
         >
           + إضافة طلب جديد
         </Link>
@@ -93,7 +93,7 @@ export default async function EmployeeRequestsPage({
         </Link>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="table-head">

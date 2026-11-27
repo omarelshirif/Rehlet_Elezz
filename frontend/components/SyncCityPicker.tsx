@@ -121,14 +121,14 @@ export default function SyncCityPicker({ onSaved }: Props) {
 
   if (loadFailed) {
     return (
-      <p className="rounded-xl border border-line bg-white p-4 text-sm text-red-600">
+      <p className="card p-4 text-sm text-red-600">
         تعذر تحميل قائمة المدن. حدّث الصفحة للمحاولة مرة أخرى.
       </p>
     );
   }
 
   return (
-    <section className="rounded-xl border border-line bg-white p-4" aria-label="مدن السحب">
+    <section className="card p-4" aria-label="مدن السحب">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="ms-1 me-2 text-sm font-bold text-navy">مدن السحب</h3>
 
@@ -187,7 +187,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
               type="button"
               onClick={saveChoice}
               disabled={save.kind === "saving"}
-              className="rounded-lg bg-gold px-4 py-1.5 text-sm font-bold text-navy transition hover:opacity-90 disabled:opacity-50"
+              className="btn btn-accent px-4 py-1.5 text-sm hover:opacity-90"
             >
               {save.kind === "saving" ? "جارِ الحفظ..." : "حفظ المدن"}
             </button>
@@ -204,7 +204,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
             placeholder={`ابحث في ${cities.length} مدينة`}
             aria-label="ابحث عن مدينة"
             autoFocus
-            className="w-full rounded-lg border border-line px-3 py-2 text-sm sm:max-w-xs"
+            className="field w-full text-sm sm:max-w-xs"
           />
           {full ? (
             <p className="mt-3 text-sm text-slate-500">

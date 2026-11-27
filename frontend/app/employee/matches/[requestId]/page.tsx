@@ -66,8 +66,8 @@ export default async function RequestMatchesPage({
   const req = data.property_request;
   return (
     <div className="container mx-auto px-4 py-10">
-      <div className="mb-6 bg-white rounded-xl shadow-sm border border-line p-6">
-        <h1 className="text-2xl font-bold text-navy mb-1">
+      <div className="card mb-6 p-6">
+        <h1 className="page-title mb-1">
           طلب: <CustomerLink customer={req.customer} className="underline underline-offset-4 hover:text-gold-deep" />
         </h1>
         <div className="text-slate-500 font-normal">
@@ -196,7 +196,7 @@ export default async function RequestMatchesPage({
         {data.matches.map((match) => (
           <div
             key={match.id}
-            className="bg-white rounded-xl shadow-sm border border-line overflow-hidden flex flex-col"
+            className="card overflow-hidden flex flex-col"
           >
             <div className="relative w-full aspect-[4/3] bg-slate-200">
               {match.property.main_image ? (
@@ -273,7 +273,7 @@ export default async function RequestMatchesPage({
               <div className="mt-auto pt-3 flex flex-col gap-2">
                 <Link
                   href={`/employee/properties/${match.property.id}`}
-                  className="text-center border border-line rounded-lg py-2 font-medium text-navy hover:bg-slate-50 transition"
+                  className="btn btn-outline"
                 >
                   عرض العقار
                 </Link>
@@ -297,7 +297,7 @@ export default async function RequestMatchesPage({
                     href={req.link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-center bg-navy text-white rounded-lg py-2 font-bold hover:bg-slate-800 transition"
+                    className="btn btn-primary"
                   >
                     {req.link.includes("haraj.com.sa") ? "التواصل عبر حراج" : req.link.includes("dealapp.sa") ? "التواصل عبر ديل أب" : "فتح رابط الطلب"}
                   </a>

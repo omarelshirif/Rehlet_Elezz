@@ -29,7 +29,7 @@ export default async function EmployeeInquiriesPage({
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-navy">الاستفسارات</h1>
+        <h1 className="page-title">الاستفسارات</h1>
         <p className="text-slate-500 font-normal">
           {data.count} استفسار من زوار الموقع
         </p>
@@ -37,7 +37,7 @@ export default async function EmployeeInquiriesPage({
 
       <ListSearch placeholder="ابحث بالعميل أو رقمه أو العقار أو الرسالة..." q={q} />
 
-      <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="table-head">

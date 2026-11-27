@@ -6,7 +6,7 @@ import type { FilterOption } from "@/lib/types";
 
 const NUMBER = new Intl.NumberFormat("en-US");
 const FIELD =
-  "w-full bg-white border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold";
+  "field w-full text-sm";
 
 /** Tick any number of values; a request with any one of them is shown. */
 export function ChecklistPanel({

@@ -47,7 +47,7 @@ export default async function MyInquiriesPage({
       {data.results.length === 0 && <p className="text-center text-slate-500 font-medium py-16">لا توجد نتائج بهذه التصنيفات</p>}
       <div className="flex flex-col gap-4">
         {data.results.map((inquiry) => (
-          <div key={inquiry.id} className="bg-white rounded-xl shadow-sm border border-line p-5">
+          <div key={inquiry.id} className="card p-5">
             <div className="flex items-start justify-between flex-wrap gap-2 mb-2">
               {inquiry.property_active ? (
                 <Link

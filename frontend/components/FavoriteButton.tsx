@@ -56,8 +56,8 @@ export default function FavoriteButton({
       <svg
         viewBox="0 0 24 24"
         className="w-5 h-5"
-        fill={saved ? "#eab308" : "none"}
-        stroke={saved ? "#eab308" : "#0f172a"}
+        fill={saved ? "var(--color-gold)" : "none"}
+        stroke={saved ? "var(--color-gold)" : "var(--color-navy)"}
         strokeWidth="2"
         aria-hidden="true"
       >

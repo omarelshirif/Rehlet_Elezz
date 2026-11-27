@@ -127,17 +127,17 @@ export default function PropertyRequestPage() {
   if (status === "sent") {
     return (
       <div className="container mx-auto px-4 py-20 text-center">
-        <div className="max-w-lg mx-auto bg-green-50 border border-green-200 rounded-xl p-10">
-          <h1 className="text-2xl font-bold text-green-700 mb-3">
+        <div className="max-w-lg mx-auto bg-emerald-50 border border-emerald-200 rounded-xl p-10">
+          <h1 className="text-2xl font-bold text-emerald-700 mb-3">
             تم استلام طلبك بنجاح
           </h1>
-          <p className="text-green-700 font-normal">
+          <p className="text-emerald-700 font-normal">
             سيتواصل معك فريقنا في أقرب وقت لمساعدتك في إيجاد العقار المناسب.
           </p>
           {account && (
             <Link
               href="/account/requests"
-              className="inline-block mt-4 px-6 py-2.5 rounded-lg font-bold bg-navy text-white"
+              className="btn btn-primary mt-4"
             >
               متابعة طلباتي
             </Link>
@@ -151,7 +151,7 @@ export default function PropertyRequestPage() {
     <div className="container mx-auto px-4 py-10">
       <div className="max-w-2xl mx-auto">
         <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold text-navy mb-2">
+          <h1 className="page-title mb-2">
             اطلب عقارك المثالي
           </h1>
           <p className="text-slate-500 font-normal">
@@ -161,7 +161,7 @@ export default function PropertyRequestPage() {
 
         <form
           onSubmit={handleSubmit}
-          className="bg-white rounded-xl shadow-sm border border-line p-6 flex flex-col gap-4"
+          className="card p-6 flex flex-col gap-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -173,7 +173,7 @@ export default function PropertyRequestPage() {
                 required
                 value={form.customer_name}
                 onChange={(e) => update("customer_name", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -185,7 +185,7 @@ export default function PropertyRequestPage() {
                 required
                 value={form.customer_phone}
                 onChange={(e) => update("customer_phone", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
           </div>
@@ -229,7 +229,7 @@ export default function PropertyRequestPage() {
                   update("property_type", e.target.value);
                   update("property_category", e.target.value);
                 }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.property_types.map((choice) => (
                   <option key={choice} value={choice}>
@@ -249,7 +249,7 @@ export default function PropertyRequestPage() {
                 required
                 value={form.region}
                 onChange={(e) => update("region", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.regions.map((region) => (
                   <option key={region} value={region}>
@@ -275,7 +275,7 @@ export default function PropertyRequestPage() {
                     district: "",
                   }));
                 }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.cities.map((city) => (
                   <option key={city.name} value={city.name}>
@@ -308,7 +308,7 @@ export default function PropertyRequestPage() {
                 min={0}
                 value={form.min_price}
                 onChange={(e) => update("min_price", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -320,7 +320,7 @@ export default function PropertyRequestPage() {
                 min={0}
                 value={form.max_price}
                 onChange={(e) => update("max_price", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
           </div>
@@ -332,7 +332,7 @@ export default function PropertyRequestPage() {
           <button
             type="submit"
             disabled={status === "sending"}
-            className="bg-gold text-navy font-bold rounded-lg py-3 hover:brightness-95 transition disabled:opacity-50"
+            className="btn btn-accent btn-lg"
           >
             {status === "sending" ? "جارِ الإرسال..." : "إرسال الطلب"}
           </button>

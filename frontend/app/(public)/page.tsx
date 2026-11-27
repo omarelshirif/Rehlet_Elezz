@@ -76,7 +76,7 @@ export default async function HomePage({
               <div className="flex flex-wrap items-center gap-5 mt-8">
                 <Link
                   href="/request"
-                  className="px-6 py-3 rounded-lg font-bold bg-gold text-navy hover:brightness-95 transition"
+                  className="btn btn-accent btn-lg"
                 >
                   قدّم طلبك العقاري
                 </Link>
@@ -117,7 +117,7 @@ export default async function HomePage({
         </section>
       ) : (
         <section className="container mx-auto px-4 pt-8">
-          <h1 className="text-2xl font-bold text-navy">نتائج البحث</h1>
+          <h1 className="page-title">نتائج البحث</h1>
         </section>
       )}
 

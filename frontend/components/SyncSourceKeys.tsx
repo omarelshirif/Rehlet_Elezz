@@ -106,7 +106,7 @@ function KeyRow({ sourceKey, onChanged }: { sourceKey: SourceKeyStatus; onChange
       <button
         type="submit"
         disabled={busy.kind === "working" || pasted.trim() === ""}
-        className="rounded-lg bg-navy px-4 py-1.5 text-sm font-bold whitespace-nowrap text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+        className="btn btn-primary px-4 py-1.5 text-sm hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-300"
       >
         {busy.kind === "working" ? "جارِ الحفظ" : "حفظ"}
       </button>
@@ -196,14 +196,14 @@ export default function SyncSourceKeys({ keys, onChanged }: Props) {
 
   return (
     <section className="mt-8" aria-labelledby="source-keys">
-      <h2 id="source-keys" className="text-2xl font-bold text-navy">
+      <h2 id="source-keys" className="page-title">
         مفاتيح المصادر
       </h2>
       <p className="mt-1 mb-4 text-sm text-slate-600">
         مفتاح حسابك عند كل مصدر. السحب يقرأ المحفوظ هنا في بداية كل دورة.
       </p>
 
-      <div className="overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="card overflow-x-auto">
         <table className="w-full text-start">
           <thead className="table-head">
             <tr>

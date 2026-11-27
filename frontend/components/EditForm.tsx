@@ -42,7 +42,7 @@ function firstError(data: unknown): string | null {
   return null;
 }
 
-const INPUT = "w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white";
+const INPUT = "field w-full";
 
 export default function EditForm({
   fields,
@@ -107,7 +107,7 @@ export default function EditForm({
   };
 
   return (
-    <form onSubmit={handleSave} className="bg-white rounded-xl shadow-sm border border-line p-6">
+    <form onSubmit={handleSave} className="card p-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {fields.map((field) => {
           const value = values[field.name];
@@ -180,7 +180,7 @@ export default function EditForm({
         <button
           type="submit"
           disabled={busy}
-          className="px-6 py-2.5 rounded-lg font-bold bg-navy text-white hover:bg-slate-800 transition disabled:opacity-50"
+          className="btn btn-primary"
         >
           {busy ? "جارِ الحفظ..." : "حفظ التعديلات"}
         </button>
@@ -188,7 +188,7 @@ export default function EditForm({
           type="button"
           disabled={busy}
           onClick={handleDelete}
-          className="px-5 py-2.5 rounded-lg font-medium text-red-600 border border-red-200 hover:bg-red-50 transition disabled:opacity-50"
+          className="btn btn-danger"
         >
           {deleteLabel}
         </button>

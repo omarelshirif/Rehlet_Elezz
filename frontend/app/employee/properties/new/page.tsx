@@ -86,11 +86,11 @@ export default function NewPropertyPage() {
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="max-w-3xl mx-auto">
-        <h1 className="text-2xl font-bold text-navy mb-6">إضافة عقار جديد</h1>
+        <h1 className="page-title mb-6">إضافة عقار جديد</h1>
 
         <form
           onSubmit={handleSubmit}
-          className="bg-white rounded-xl shadow-sm border border-line p-6 flex flex-col gap-4"
+          className="card p-6 flex flex-col gap-4"
         >
           <div>
             <label className="block text-sm font-medium text-slate-600 mb-1">
@@ -101,7 +101,7 @@ export default function NewPropertyPage() {
               required
               value={form.title}
               onChange={(e) => update("title", e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
 
@@ -113,7 +113,7 @@ export default function NewPropertyPage() {
               <select
                 value={form.purpose}
                 onChange={(e) => update("purpose", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               >
                 <option value="للبيع">للبيع</option>
                 <option value="للإيجار">للإيجار</option>
@@ -126,7 +126,7 @@ export default function NewPropertyPage() {
               <select
                 value={form.is_agency_property ? "true" : "false"}
                 onChange={(e) => update("is_agency_property", e.target.value === "true")}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               >
                 <option value="true">عقار الوكالة</option>
                 <option value="false">عقار عميل</option>
@@ -145,7 +145,7 @@ export default function NewPropertyPage() {
                   update("property_type", e.target.value);
                   update("property_category", e.target.value);
                 }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               >
                 {PROPERTY_TYPE_CHOICES.map((choice) => (
                   <option key={choice} value={choice}>
@@ -165,7 +165,7 @@ export default function NewPropertyPage() {
                 type="text"
                 value={form.region}
                 onChange={(e) => update("region", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -176,7 +176,7 @@ export default function NewPropertyPage() {
                 type="text"
                 value={form.city}
                 onChange={(e) => update("city", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -187,7 +187,7 @@ export default function NewPropertyPage() {
                 type="text"
                 value={form.district}
                 onChange={(e) => update("district", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
           </div>
@@ -202,7 +202,7 @@ export default function NewPropertyPage() {
                 required
                 value={form.price_display}
                 onChange={(e) => update("price_display", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -214,7 +214,7 @@ export default function NewPropertyPage() {
                 min={0}
                 value={form.area}
                 onChange={(e) => update("area", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -226,7 +226,7 @@ export default function NewPropertyPage() {
                 min={0}
                 value={form.rooms}
                 onChange={(e) => update("rooms", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -238,7 +238,7 @@ export default function NewPropertyPage() {
                 min={0}
                 value={form.bathrooms}
                 onChange={(e) => update("bathrooms", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
           </div>
@@ -251,7 +251,7 @@ export default function NewPropertyPage() {
               type="text"
               value={form.age}
               onChange={(e) => update("age", e.target.value)}
-              className="w-full md:w-1/4 border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full md:w-1/4"
             />
           </div>
 
@@ -263,7 +263,7 @@ export default function NewPropertyPage() {
               rows={4}
               value={form.description}
               onChange={(e) => update("description", e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
 
@@ -276,7 +276,7 @@ export default function NewPropertyPage() {
               accept="image/jpeg,image/png,image/webp"
               multiple
               onChange={(e) => setImages(Array.from(e.target.files || []))}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
             {images.length > 0 && (
               <p className="text-xs text-slate-500 font-medium mt-1">
@@ -295,7 +295,7 @@ export default function NewPropertyPage() {
           <button
             type="submit"
             disabled={loading}
-            className="bg-navy text-white font-bold rounded-lg py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
+            className="btn btn-primary btn-lg mt-2"
           >
             {loading ? "جارِ الحفظ..." : "حفظ العقار"}
           </button>

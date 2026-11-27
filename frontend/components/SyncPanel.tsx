@@ -105,7 +105,7 @@ export default function SyncPanel() {
     <div className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-navy">مزامنة البيانات</h2>
+          <h2 className="page-title">مزامنة البيانات</h2>
           {status && (
             <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
               <span className="flex items-center gap-2">
@@ -127,7 +127,7 @@ export default function SyncPanel() {
           type="button"
           onClick={runAll}
           disabled={allBusy || !status}
-          className="rounded-lg bg-gold px-5 py-2 text-sm font-bold text-navy transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="btn btn-accent text-sm hover:opacity-90 disabled:cursor-not-allowed"
         >
           {allBusy ? "جارِ سحب الكل" : "اسحب الكل الآن"}
         </button>
@@ -137,7 +137,7 @@ export default function SyncPanel() {
       {status && <SyncSourceKeys keys={status.keys} onChanged={refreshStatus} />}
       {status && <SyncPhonePulls pulls={status.phone_pulls} />}
 
-      <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="card mt-4 overflow-x-auto">
         <table className="w-full text-start">
           <thead className="table-head">
             <tr>

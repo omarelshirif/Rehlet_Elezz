@@ -150,7 +150,7 @@ export default function ValuationRent({ data }: { data: ValuationReferenceData }
 
   return (
     <div className="space-y-6">
-      <section id="valuation-rent-calculator" className="rounded-xl border border-line bg-white p-5 shadow-sm">
+      <section id="valuation-rent-calculator" className="card p-5">
         <h3 className="font-bold text-navy">إيجار مرجعي لوحدة</h3>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="text-sm text-slate-600">
@@ -198,7 +198,7 @@ export default function ValuationRent({ data }: { data: ValuationReferenceData }
         </div>
       </section>
 
-      <section className="rounded-xl border border-line bg-white shadow-sm">
+      <section className="card">
         <div className="space-y-3 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-bold text-navy">متوسط الإيجار السنوي في الأحياء</h3>

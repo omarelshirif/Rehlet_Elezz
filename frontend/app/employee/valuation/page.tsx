@@ -17,7 +17,7 @@ export default async function EmployeeValuationPage() {
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-navy">تقييم العقارات</h1>
+        <h1 className="page-title">تقييم العقارات</h1>
         <p className="font-normal text-slate-500">مراجع تساعد على تقدير قيمة العقار أو إيجاره قبل عرضه أو التفاوض عليه.</p>
       </div>
 

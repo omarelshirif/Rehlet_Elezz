@@ -115,7 +115,7 @@ export default function PropertyImagesCopy({ images, videos = [] }: { images: Pr
           type="button"
           onClick={copy}
           disabled={chosen.size === 0 || status.kind === "copying"}
-          className="mt-2 w-full rounded-lg bg-navy py-2 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+          className="btn btn-primary mt-2 w-full text-sm"
         >
           {status.kind === "copying"
             ? "جارٍ النسخ…"
@@ -125,7 +125,7 @@ export default function PropertyImagesCopy({ images, videos = [] }: { images: Pr
         </button>
         <p role="status" className="mt-2 text-xs font-medium empty:hidden">
           {status.kind === "copied" && (
-            <span className="text-green-700">
+            <span className="text-emerald-700">
               تم نسخ {status.count} {status.count === 1 ? "ملف" : "ملفات"}. الصقها في محادثة واتساب بـ Ctrl+V
             </span>
           )}

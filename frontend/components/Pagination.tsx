@@ -136,7 +136,7 @@ export default function Pagination({
                     {item === page ? (
                       <span
                         aria-current="page"
-                        className="flex h-10 min-w-10 items-center justify-center rounded-lg bg-navy px-3 font-bold text-white shadow-sm"
+                        className="btn btn-primary flex h-10 min-w-10 items-center justify-center px-3 shadow-sm"
                       >
                         {NUMBER.format(item)}
                       </span>
@@ -207,7 +207,7 @@ export default function Pagination({
             <button
               type="submit"
               disabled={!target}
-              className="relative rounded-lg bg-navy px-3 py-1.5 font-bold text-white transition hover:bg-slate-800 disabled:opacity-40"
+              className="btn btn-primary relative px-3 py-1.5 disabled:opacity-40"
             >
               <span className={pending ? "invisible" : ""}>اذهب</span>
               {pending && (

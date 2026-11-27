@@ -46,12 +46,12 @@ export default function LoginPage({
 
   return (
     <div className="container mx-auto px-4 py-16">
-      <div className="max-w-md mx-auto bg-white rounded-xl shadow-sm border border-line p-8">
-        <h1 className="text-2xl font-bold text-navy mb-6 text-center">
+      <div className="card max-w-md mx-auto p-8">
+        <h1 className="page-title mb-6 text-center">
           تسجيل الدخول
         </h1>
         {passwordChanged && (
-          <p className="bg-green-50 border border-green-200 text-green-700 rounded-lg p-3 font-medium text-sm text-center mb-4">
+          <p className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg p-3 font-medium text-sm text-center mb-4">
             تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.
           </p>
         )}
@@ -65,7 +65,7 @@ export default function LoginPage({
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
           <div>
@@ -77,7 +77,7 @@ export default function LoginPage({
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
 
@@ -86,7 +86,7 @@ export default function LoginPage({
           <button
             type="submit"
             disabled={loading}
-            className="bg-navy text-white font-bold rounded-lg py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
+            className="btn btn-primary btn-lg mt-2"
           >
             {loading ? "جارِ الدخول..." : "دخول"}
           </button>

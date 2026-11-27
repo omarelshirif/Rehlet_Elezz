@@ -37,14 +37,14 @@ export default async function EmployeeCustomersPage({
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-navy">العملاء</h1>
+        <h1 className="page-title">العملاء</h1>
         <p className="text-slate-500 font-normal">{data.count} عميل</p>
       </div>
 
       <ListSearch placeholder="ابحث بالاسم (الحالي أو السابق) أو الرقم أو البريد..." q={q} keep={filters} />
       {data.filter_options && <CustomerFilters options={data.filter_options} values={filters} keep={{ q }} />}
 
-      <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="table-head">

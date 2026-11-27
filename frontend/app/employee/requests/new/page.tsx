@@ -98,11 +98,11 @@ export default function NewEmployeeRequestPage() {
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="max-w-2xl mx-auto">
-        <h1 className="text-2xl font-bold text-navy mb-6">إضافة طلب جديد</h1>
+        <h1 className="page-title mb-6">إضافة طلب جديد</h1>
 
         <form
           onSubmit={handleSubmit}
-          className="bg-white rounded-xl shadow-sm border border-line p-6 flex flex-col gap-4"
+          className="card p-6 flex flex-col gap-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -114,7 +114,7 @@ export default function NewEmployeeRequestPage() {
                 required
                 value={form.customer_name}
                 onChange={(e) => update("customer_name", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
             <div>
@@ -126,7 +126,7 @@ export default function NewEmployeeRequestPage() {
                 required
                 value={form.customer_phone}
                 onChange={(e) => update("customer_phone", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="field w-full"
               />
             </div>
           </div>
@@ -167,7 +167,7 @@ export default function NewEmployeeRequestPage() {
               <select
                 value={form.property_type}
                 onChange={(e) => update("property_type", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.property_types.map((choice) => (
                   <option key={choice} value={choice}>
@@ -187,7 +187,7 @@ export default function NewEmployeeRequestPage() {
                 required
                 value={form.region}
                 onChange={(e) => update("region", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.regions.map((region) => (
                   <option key={region} value={region}>
@@ -213,7 +213,7 @@ export default function NewEmployeeRequestPage() {
                     district: "",
                   }));
                 }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+                className="field w-full"
               >
                 {options.cities.map((city) => (
                   <option key={city.name} value={city.name}>
@@ -245,7 +245,7 @@ export default function NewEmployeeRequestPage() {
               min={0}
               value={form.max_price}
               onChange={(e) => update("max_price", e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+              className="field w-full"
             />
           </div>
 
@@ -254,7 +254,7 @@ export default function NewEmployeeRequestPage() {
           <button
             type="submit"
             disabled={loading}
-            className="bg-navy text-white font-bold rounded-lg py-3 hover:bg-slate-800 transition disabled:opacity-50 mt-2"
+            className="btn btn-primary btn-lg mt-2"
           >
             {loading ? "جارِ الحفظ..." : "حفظ الطلب"}
           </button>

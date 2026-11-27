@@ -29,7 +29,7 @@ function Figure({ label, note, children }: { label: string; note?: string; child
 export default function ValuationMarket({ market }: { market: CityMarket }) {
   const period = market.sale[0]?.period;
   return (
-    <section className="mb-6 rounded-xl border border-line bg-white p-5 shadow-sm">
+    <section className="card mb-6 p-5">
       <h2 className="font-bold text-navy">حالة السوق في {market.city}</h2>
       <p className="mt-1 text-sm text-slate-500">
         أرقام المدينة كلها كما تنشرها منصة المؤشرات العقارية، والسهم هو التغيّر عن الفترة السابقة.

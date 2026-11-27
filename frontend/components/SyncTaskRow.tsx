@@ -105,7 +105,7 @@ export default function SyncTaskRow({ task, now, runningHere = false, log = "", 
                 type="button"
                 onClick={onRun}
                 disabled={busy}
-                className="rounded-lg bg-navy px-4 py-1.5 text-sm font-bold whitespace-nowrap text-white transition hover:bg-slate-700 disabled:cursor-wait disabled:bg-slate-300"
+                className="btn btn-primary px-4 py-1.5 text-sm hover:bg-slate-700 disabled:cursor-wait disabled:bg-slate-300"
               >
                 {busy ? "جارِ السحب" : "اسحب"}
               </button>

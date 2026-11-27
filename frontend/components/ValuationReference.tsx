@@ -8,7 +8,7 @@ import ValuationTable, { type ValuationView } from "@/components/ValuationTable"
 
 const number = (value: number): string => Math.round(value).toLocaleString("en-US");
 
-const FIELD = "w-full border border-line rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-gold";
+const FIELD = "field w-full";
 
 const VIEWS: readonly { value: ValuationView; label: string }[] = [
   { value: "deals", label: "الصفقات المسجّلة (الهيئة)" },
@@ -51,7 +51,7 @@ export default function ValuationReference({ data }: { data: ValuationReferenceD
 
   return (
     <div className="space-y-6">
-      <section id="valuation-calculator" className="rounded-xl border border-line bg-white p-5 shadow-sm">
+      <section id="valuation-calculator" className="card p-5">
         <h3 className="font-bold text-navy">حساب قيمة مرجعية</h3>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <label className="text-sm text-slate-600">
@@ -118,7 +118,7 @@ export default function ValuationReference({ data }: { data: ValuationReferenceD
         </div>
       </section>
 
-      <section className="rounded-xl border border-line bg-white shadow-sm">
+      <section className="card">
         <div className="space-y-3 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-bold text-navy">متوسط سعر المتر في الأحياء</h3>

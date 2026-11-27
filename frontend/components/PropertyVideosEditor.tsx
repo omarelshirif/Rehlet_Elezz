@@ -59,7 +59,7 @@ export default function PropertyVideosEditor({
   };
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-line p-6 mt-6">
+    <section className="card p-6 mt-6">
       <h2 className="font-bold text-lg text-navy mb-3">فيديوهات العقار ({videos.length})</h2>
       {videos.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
@@ -91,7 +91,7 @@ export default function PropertyVideosEditor({
           void add(e.target.files);
           e.target.value = "";
         }}
-        className="w-full border border-line rounded-lg px-3 py-2"
+        className="field w-full"
       />
       <p className="text-xs text-slate-500 font-normal mt-1">
         {busy ? "جارٍ الرفع…" : "حتى 5 فيديوهات، وبحد أقصى 100 ميجا للفيديو (MP4 أو MOV)"}

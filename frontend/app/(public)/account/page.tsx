@@ -28,7 +28,7 @@ export default async function FavoritesPage({
     return (
       <div className="text-center py-16">
         <p className="text-slate-500 font-medium mb-4">لم تحفظ أي عقار بعد</p>
-        <Link href="/" className="inline-block px-6 py-2.5 rounded-lg font-bold bg-navy text-white">
+        <Link href="/" className="btn btn-primary">
           تصفح العقارات
         </Link>
       </div>

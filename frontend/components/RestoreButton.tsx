@@ -28,7 +28,7 @@ export default function RestoreButton({ endpoint }: { endpoint: string }) {
         type="button"
         onClick={restore}
         disabled={busy}
-        className="px-3 py-1.5 rounded-lg text-sm font-medium bg-navy text-white hover:bg-slate-800 transition disabled:opacity-50"
+        className="btn btn-primary px-3 py-1.5 text-sm"
       >
         {busy ? "جارِ الإرجاع..." : "إرجاع"}
       </button>

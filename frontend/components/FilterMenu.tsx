@@ -83,7 +83,7 @@ export function MenuActions({ onClear, onApply }: { onClear: () => void; onApply
       <button
         type="button"
         onClick={onApply}
-        className="rounded-lg bg-navy px-5 py-2 text-sm font-bold text-white transition hover:bg-slate-800"
+        className="btn btn-primary text-sm"
       >
         تطبيق
       </button>

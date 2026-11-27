@@ -103,12 +103,12 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
         type="button"
         disabled={sending}
         onClick={sendNow}
-        className="text-center bg-green-600 text-white rounded-lg py-2 font-bold hover:bg-green-700 transition disabled:opacity-50"
+        className="text-center bg-emerald-600 text-white rounded-lg py-2 font-bold hover:bg-emerald-700 transition disabled:opacity-50"
       >
         {sending ? "جاري الإرسال..." : alreadySent ? "إرسال مرة أخرى للعميل" : "إرسال للعميل الآن"}
       </button>
       {direct?.ok && (
-        <p role="status" className="text-green-700 text-xs font-medium">
+        <p role="status" className="text-emerald-700 text-xs font-medium">
           {direct.files ? `تم إرسال الرسالة و${direct.files} ${direct.files === 1 ? "ملف" : "ملفات"}.` : "تم إرسال الرسالة."}
         </p>
       )}
@@ -123,13 +123,13 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
         {opened ? "فتح الرسالة مرة أخرى" : "أو افتحها في واتساب ويب وأرسلها بنفسك"}
       </a>
       {opened && (
-        <div className="flex flex-col gap-2 rounded-lg border border-green-200 bg-green-50 p-2">
+        <div className="flex flex-col gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2">
           <p className="text-xs font-medium text-slate-700">اضغط إرسال في واتساب ويب، ثم أكّد هنا.</p>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={confirmSent}
-              className="flex-1 rounded-lg bg-green-600 py-1.5 text-xs font-bold text-white hover:bg-green-700 transition"
+              className="flex-1 rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
             >
               تم الإرسال
             </button>
@@ -144,7 +144,7 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
         </div>
       )}
       {copied && "count" in copied && (
-        <p role="status" className="text-green-700 text-xs font-medium">
+        <p role="status" className="text-emerald-700 text-xs font-medium">
           {copied.pasting
             ? `تم نسخ ${copied.count} ${copied.count === 1 ? "ملف" : "ملفات"}، وهيتلصقوا في واتساب لوحدهم بعد ثواني. خليك على شاشة واتساب، ولو ماتلصقوش اضغط Ctrl+V`
             : `تم نسخ ${copied.count} ${copied.count === 1 ? "ملف" : "ملفات"}. الصقها في المحادثة بـ Ctrl+V`}

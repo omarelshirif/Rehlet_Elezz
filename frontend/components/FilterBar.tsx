@@ -3,7 +3,7 @@ import PropertyFilters from "@/components/PropertyFilters";
 import type { PropertyFilterValues } from "@/lib/property-filters";
 import type { PropertyFilterChoices } from "@/lib/types";
 
-const FIELD = "w-full bg-white border border-line rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gold";
+const FIELD = "field w-full py-2.5 text-sm";
 const LABEL = "block text-xs font-medium text-slate-500 mb-1.5";
 
 interface Props {
@@ -17,7 +17,7 @@ interface Props {
 export default function FilterBar({ source, q, filters, options }: Props) {
   const filtered = Boolean(q) || source !== "all" || Object.keys(filters).length > 0;
   return (
-    <div className="bg-white rounded-xl border border-line shadow-sm p-4 md:p-5">
+    <div className="card p-4 md:p-5">
       <form method="get" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end mb-4">
         {/* Searching keeps whatever filters are on. */}
         {Object.entries(filters).map(([name, value]) => (
@@ -48,7 +48,7 @@ export default function FilterBar({ source, q, filters, options }: Props) {
         </div>
         <button
           type="submit"
-          className="lg:col-span-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-navy text-white hover:bg-slate-800 transition"
+          className="btn btn-primary lg:col-span-2 text-sm"
         >
           بحث
         </button>

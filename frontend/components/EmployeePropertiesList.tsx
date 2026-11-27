@@ -75,13 +75,13 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
     <div className="container mx-auto px-4 py-10">
       <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-navy">{title}</h1>
+          <h1 className="page-title">{title}</h1>
           <p className="text-slate-500 font-normal">{data.count} عقار</p>
         </div>
         {isAds && (
           <Link
             href="/employee/properties/new"
-            className="bg-gold text-navy px-6 py-2.5 rounded-lg font-bold hover:brightness-95 transition"
+            className="btn btn-accent"
           >
             + إضافة عقار جديد
           </Link>
@@ -149,7 +149,7 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
       )}
 
       {hidden && data.results.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-line divide-y divide-slate-100 mb-6">
+        <div className="card divide-y divide-slate-100 mb-6">
           {data.results.map((property) => (
             <div key={property.id} className="flex items-center justify-between gap-3 p-4">
               <span className="font-medium text-slate-800">
@@ -169,7 +169,7 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
           <Link
             key={property.id}
             href={`/employee/properties/${property.id}`}
-            className="bg-white rounded-xl shadow-sm border border-line overflow-hidden hover:shadow-md transition"
+            className="card overflow-hidden hover:shadow-md transition"
           >
             <div className="relative w-full aspect-[4/3] bg-slate-200">
               {property.main_image ? (

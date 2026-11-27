@@ -82,7 +82,7 @@ export default async function PropertyDetailPage({
                 .filter(Boolean)
                 .join(" - ")}
             </p>
-            <p className="text-2xl font-bold text-navy mt-4">
+            <p className="page-title mt-4">
               <PropertyPrice price={property.price_display} period={property.price_period} />
             </p>
 
@@ -108,7 +108,7 @@ export default async function PropertyDetailPage({
               <h2 className="font-bold text-lg text-navy mb-3">
                 تفاصيل العقار
               </h2>
-              <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-white rounded-xl border border-line p-5 shadow-sm">
+              <dl className="card grid grid-cols-2 sm:grid-cols-3 gap-4 p-5">
                 {specRows(property).map(([label, value]) => (
                   <div key={label as string}>
                     <dt className="text-xs font-medium text-slate-500">
@@ -136,7 +136,7 @@ export default async function PropertyDetailPage({
         </div>
 
         <aside className="lg:col-span-1">
-          <div className="bg-white rounded-xl border border-line shadow-sm p-5 sticky top-24 flex flex-col gap-5">
+          <div className="card p-5 sticky top-24 flex flex-col gap-5">
             {contactPhone && (
               <div>
                 <h2 className="font-bold text-lg text-navy mb-3">
@@ -148,7 +148,7 @@ export default async function PropertyDetailPage({
                 <div className="flex flex-col gap-2">
                   <a
                     href={`tel:${contactPhone}`}
-                    className="bg-navy text-white font-bold rounded-lg py-2.5 text-center hover:bg-slate-800 transition"
+                    className="btn btn-primary"
                   >
                     اتصل الآن: <span dir="ltr">{contactPhone}</span>
                   </a>
@@ -158,7 +158,7 @@ export default async function PropertyDetailPage({
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="bg-green-600 text-white font-bold rounded-lg py-2.5 text-center hover:bg-green-700 transition"
+                    className="bg-emerald-600 text-white font-bold rounded-lg py-2.5 text-center hover:bg-emerald-700 transition"
                   >
                     تواصل عبر واتساب
                   </a>

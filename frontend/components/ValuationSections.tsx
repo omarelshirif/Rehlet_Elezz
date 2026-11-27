@@ -14,7 +14,7 @@ const PURPOSES: readonly { value: Purpose; label: string }[] = [
 
 function Reference({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-line bg-white p-4">
+    <div className="card p-4">
       <h2 className="font-bold text-navy">{title}</h2>
       <p className="mt-1 text-sm leading-relaxed text-slate-600">{children}</p>
     </div>

@@ -27,7 +27,7 @@ export default function PropertyCard({
     <div className="relative flex">
       <Link
         href={`/properties/${property.id}`}
-        className="group bg-white rounded-xl border border-line overflow-hidden flex flex-col w-full hover:shadow-md transition-shadow"
+        className="card group overflow-hidden flex flex-col w-full hover:shadow-md transition-shadow"
       >
         <div className="relative w-full aspect-[4/3] bg-slate-100 overflow-hidden">
           {property.main_image ? (

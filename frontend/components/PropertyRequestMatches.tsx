@@ -46,7 +46,7 @@ export default function PropertyRequestMatches({
           </div>
         )}
 
-        <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="table-head">
@@ -139,14 +139,14 @@ export default function PropertyRequestMatches({
                             href={req.link}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-center bg-navy text-white rounded-lg py-2 font-bold hover:bg-slate-800 transition"
+                            className="btn btn-primary"
                           >
                             {req.link.includes("haraj.com.sa") ? "التواصل عبر حراج" : req.link.includes("dealapp.sa") ? "التواصل عبر ديل أب" : "فتح رابط الطلب"}
                           </a>
                         )}
                         <Link
                           href={`/employee/matches/${req.id}`}
-                          className="text-center border border-line rounded-lg py-2 font-medium text-navy hover:bg-slate-50 transition"
+                          className="btn btn-outline"
                         >
                           صفحة الطلب
                         </Link>

@@ -6,14 +6,14 @@ const number = (value: number): string => value.toLocaleString("en-US");
 export default function SyncPhonePulls({ pulls }: { pulls: PhonePullStatus[] }) {
   return (
     <section className="mt-8" aria-labelledby="phone-pulls">
-      <h2 id="phone-pulls" className="text-2xl font-bold text-navy">
+      <h2 id="phone-pulls" className="page-title">
         سحب أرقام العملاء
       </h2>
       <p className="mt-1 mb-4 text-sm text-slate-600">
         كل مصدر يسجّل طلب الرقم على حسابك عنده، فلكل واحد حد في آخر 24 ساعة يقف عنده السحب التلقائي.
       </p>
 
-      <div className="overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="card overflow-x-auto">
         <table className="w-full text-start">
           <thead className="table-head">
             <tr>
