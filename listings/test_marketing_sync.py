@@ -235,6 +235,47 @@ class MarketingSyncTests(APITestCase):
         self.assertIn("img_1", prop.images.get().image.name)
         self.assertEqual(dict(command.photo_failures), {"HTTP 200": 1})  # the junk file; the video is no failure
 
+    def test_lists_a_listing_videos_under_names_that_do_not_depend_on_their_place(self):
+        ad = {"_id": "a" * 24, "media": {"main": {"url": "https://x/1.jpg", "type": "IMAGE"}, "extra": [
+            {"url": "https://x/up/9f-2c_clip.qt", "type": "VIDEO"}, {"url": "https://x/tour.MP4?v=2"}, {"url": "https://x/3.webp"},
+        ]}}
+        self.assertEqual(marketing.listed_videos(ad), [
+            (f"mkt_{'a' * 24}_vid_9f2cclip", "https://x/up/9f-2c_clip.qt"), (f"mkt_{'a' * 24}_vid_tour", "https://x/tour.MP4?v=2"),
+        ])
+        quicktime = b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 20
+        self.assertEqual(marketing.video_suffix("https://x/up/clip.qt", quicktime), ".mov")
+        self.assertEqual(marketing.video_suffix("https://x/tour.MP4?v=2", quicktime), ".mp4")
+        self.assertEqual(marketing.video_suffix("https://x/file", b"\x1a\x45\xdf\xa3" + b"\x00" * 20), ".webm")
+
+    def test_our_listings_take_their_videos_once_and_other_listings_none(self):
+        quicktime = b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 64
+        media = {"main": {"url": "https://x/up/clip.qt", "type": "VIDEO"}, "extra": []}
+        ours_id, other_id = "a" * 24, "d" * 24
+        ours = {**self.accepted_entry(ours_id), "ad": {**entry(ours_id, Property.OWNER)["ad"], "media": media}}
+        other = entry(other_id, Property.OWNER, media=media)
+        command = marketing.Command()
+        command.moved_to_ours, command.video_failures = 0, Counter()
+        with override_settings(MEDIA_ROOT=tempfile.mkdtemp()), \
+                mock.patch.object(marketing.Command, "_fetch_video", return_value=quicktime) as fetch:
+            for _ in range(2):  # the second read finds it saved
+                command._save(None, Property.OWNER, ours_id, ours, None)
+                command._save(None, Property.OWNER, other_id, other, None)
+            self.assertEqual(fetch.call_count, 1)
+            [video] = Property.objects.get(external_id=ours_id).videos.all()
+            self.assertTrue(video.video.name.endswith("_vid_clip.mov"), video.video.name)
+            self.assertFalse(Property.objects.get(external_id=other_id).videos.exists())
+
+            # A video staff removed is not brought back, and a file that isn't a video is not saved.
+            video.delete()
+            Property.objects.filter(external_id=ours_id).update(staff_edited_fields=["videos"])
+            command._save(None, Property.OWNER, ours_id, ours, None)
+            self.assertEqual(fetch.call_count, 1)
+            Property.objects.filter(external_id=ours_id).update(staff_edited_fields=[])
+            fetch.return_value = b"<html>not a video</html>"
+            command._save(None, Property.OWNER, ours_id, ours, None)
+            self.assertFalse(Property.objects.get(external_id=ours_id).videos.exists())
+            self.assertEqual(sum(command.video_failures.values()), 1)
+
     def test_a_broker_listing_with_photos_from_the_ads_sync_gets_no_second_copy(self):
         ad_id = "c" * 24
         prop = Property.objects.create(title="t", external_id=ad_id, city="الرياض")

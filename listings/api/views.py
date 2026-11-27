@@ -612,10 +612,14 @@ class EmployeePropertyRestoreAPIView(APIView):
         return _restore(Property, pk)
 
 
+def _mark_media_edited(prop, media):
+    """Sync won't re-download photos or videos an employee chose to manage."""
+    if prop.external_id and media not in prop.staff_edited_fields:
+        Property.objects.filter(pk=prop.pk).update(staff_edited_fields=[*prop.staff_edited_fields, media])
+
+
 def _mark_images_edited(prop):
-    """Sync won't re-download photos an employee chose to manage."""
-    if prop.external_id and 'images' not in prop.staff_edited_fields:
-        Property.objects.filter(pk=prop.pk).update(staff_edited_fields=[*prop.staff_edited_fields, 'images'])
+    _mark_media_edited(prop, 'images')
 
 
 class EmployeePropertyImagesAPIView(APIView):
@@ -674,6 +678,7 @@ class EmployeePropertyVideosAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         for video in serializer.validated_data['videos']:
             PropertyVideo.objects.create(property=prop, video=video)
+        _mark_media_edited(prop, 'videos')
         return Response(
             PropertyVideoSerializer(prop.videos.order_by('id'), many=True, context={'request': request}).data,
             status=status.HTTP_201_CREATED,
@@ -684,7 +689,10 @@ class EmployeePropertyVideoDetailAPIView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
     def delete(self, request, pk, video_pk):
-        get_object_or_404(PropertyVideo, pk=video_pk, property_id=pk).delete()
+        video = get_object_or_404(PropertyVideo, pk=video_pk, property_id=pk)
+        prop = video.property
+        video.delete()
+        _mark_media_edited(prop, 'videos')
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

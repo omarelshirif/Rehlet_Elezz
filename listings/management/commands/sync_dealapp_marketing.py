@@ -19,6 +19,7 @@ import re
 import time
 from collections import Counter
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -31,13 +32,15 @@ from django.utils import timezone
 from listings.customers import claim_phone, customer_for_phone
 from listings.listing_kind import kind_offered
 from listings.matcher import refresh_latest_match
-from listings.models import Customer, Property, PropertyImage, PropertyMatch, SyncProgress
+from listings.models import Customer, Property, PropertyImage, PropertyMatch, PropertyVideo, SyncProgress
 from listings.phones import normalize_phone
 from listings.photo_files import is_photo
 from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
 from listings.sync_runner import OVERLAP, describe_item_errors, error_kind, parse_api_datetime
-from listings.videos import looks_like_video
+from listings.videos import (
+    MAX_VIDEO_BYTES, MAX_VIDEOS_PER_PROPERTY, VIDEO_EXTENSIONS as PLAYABLE_EXTENSIONS, looks_like_video, video_problem,
+)
 
 from .sync_ads import get_random_headers, responsible_contact
 
@@ -85,6 +88,33 @@ def photo_numbers(ad_id, names):
     """Which of a listing's photos are already saved, by the number in their file name."""
     pattern = re.compile(rf"mkt_{re.escape(ad_id)}_img_(\d+)")
     return {int(found.group(1)) for found in map(pattern.search, names) if found}
+
+
+def listed_videos(ad):
+    """The listing's videos as (file name to save under, url): those marked as videos, and
+    untyped ones whose file is a video. Named after the file at DealApp, so a video is
+    recognised as already saved whatever its place on the listing."""
+    media = ad.get("media") or {}
+    items = [media.get("main") or {}] + [item for item in media.get("extra") or [] if isinstance(item, dict)]
+    videos = []
+    for item in items:
+        url = item.get("url") or ""
+        path = urlsplit(url).path
+        if url and (item.get("type") == "VIDEO" or item.get("type") is None and path.lower().endswith(VIDEO_EXTENSIONS)):
+            stem = re.sub(r"[^0-9A-Za-z]+", "", Path(path).stem)[-40:] or str(len(videos) + 1)
+            videos.append((f"mkt_{ad.get('_id')}_vid_{stem}", url))
+    return videos
+
+
+def video_suffix(url, head):
+    """The extension to save a video under: its own when it's one a listing takes, otherwise
+    from what the file is (DealApp has QuickTime videos named ".qt")."""
+    suffix = Path(urlsplit(url).path).suffix.lower()
+    if suffix in PLAYABLE_EXTENSIONS:
+        return suffix
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    return ".mov" if head[8:12] == b"qt  " else ".mp4"
 
 
 def has_ads_sync_photos(ad_id, names):
@@ -171,6 +201,7 @@ class Command(BaseCommand):
         self.limit = options.get("limit")
         self.item_errors = Counter()
         self.photo_failures = Counter()
+        self.video_failures = Counter()
         self.moved_to_ours = 0
         cities = selected_cities(DEALAPP)
         if not cities:
@@ -192,6 +223,8 @@ class Command(BaseCommand):
             summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
         if self.photo_failures:
             summary += f" | صور لم تُحمّل: {sum(self.photo_failures.values())} ({describe_item_errors(self.photo_failures)})، تُكمَّل في المرة الجاية"
+        if self.video_failures:
+            summary += f" | فيديوهات لم تُحمّل: {sum(self.video_failures.values())} ({describe_item_errors(self.video_failures)})"
         if self.failure:
             raise CommandError(f"{self.failure} | {summary}")
         self.stdout.write(self.style.SUCCESS(f"🎉 اكتملت مزامنة الملاك والوسطاء: {summary}"))
@@ -321,7 +354,47 @@ class Command(BaseCommand):
             missing = [(number, url) for number, url in numbered_photos(item.get("ad") or {}) if number not in saved]
             if missing and not has_ads_sync_photos(ad_id, names):
                 self._download_photos(client, prop, ad_id, missing)
+        # Our own listings take their videos too: some owners post a video and no photo.
+        if prop.is_agency_property and "videos" not in prop.staff_edited_fields:
+            self._download_videos(client, prop, listed_videos(item.get("ad") or {}))
         return created
+
+    def _download_videos(self, client, prop, named_urls):
+        saved = list(prop.videos.values_list("video", flat=True))
+        for name, url in named_urls:
+            if any(name in saved_name for saved_name in saved):
+                continue
+            if len(saved) >= MAX_VIDEOS_PER_PROPERTY:
+                break
+            content = self._fetch_video(client, url)
+            if content is None:
+                continue
+            file_name = name + video_suffix(url, content[:16])
+            if video_problem(file_name, len(content), content[:16]):
+                self.video_failures["ليس فيديو صالحًا"] += 1
+                continue
+            video = PropertyVideo.objects.create(property=prop, video=ContentFile(content, name=file_name))
+            saved.append(video.video.name)
+
+    def _fetch_video(self, client, url):
+        """The video's bytes, or None when it didn't come or is larger than a listing takes."""
+        try:
+            # Videos are on another host, so the token isn't sent with them.
+            with client.stream("GET", url, headers={"user-agent": get_random_headers("")["user-agent"]}, timeout=120.0) as response:
+                if response.status_code != 200:
+                    self.video_failures[f"HTTP {response.status_code}"] += 1
+                    return None
+                chunks, size = [], 0
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_VIDEO_BYTES:
+                        self.video_failures["أكبر من الحد"] += 1
+                        return None
+                    chunks.append(chunk)
+                return b"".join(chunks)
+        except httpx.HTTPError as error:
+            self.video_failures[type(error).__name__] += 1
+            return None
 
     def _download_photos(self, client, prop, ad_id, numbered_urls):
         for number, url in numbered_urls:

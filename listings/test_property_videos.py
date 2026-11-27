@@ -45,6 +45,17 @@ class PropertyVideoTests(APITestCase):
         import os
         self.assertFalse(os.path.exists(path))  # the file goes with it
 
+    def test_videos_staff_changed_on_a_synced_listing_are_left_to_staff(self):
+        self.assertEqual(self.client.post(self.url, {"videos": [mp4()]}, format="multipart").status_code, 201)
+        self.prop.refresh_from_db()
+        self.assertEqual(self.prop.staff_edited_fields, [])  # our own listing: no sync to hold back
+        synced = Property.objects.create(title="شقة", city="الرياض", external_id="a" * 24, is_agency_property=True)
+        video = PropertyVideo.objects.create(property=synced, video=mp4())
+        url = f"/api/employee/properties/{synced.id}/videos/{video.id}/"
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        synced.refresh_from_db()
+        self.assertEqual(synced.staff_edited_fields, ["videos"])
+
     def test_rejects_what_is_not_a_video_and_too_many(self):
         for upload in (mp4("land.exe"), mp4("land.mp4", b"not a video at all, just text")):
             self.assertEqual(self.client.post(self.url, {"videos": [upload]}, format="multipart").status_code, 400)
