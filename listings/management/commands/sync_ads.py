@@ -253,6 +253,7 @@ from listings.listing_kind import kind_offered
 from listings.maps import dealapp_location
 from listings.models import Property, PropertyImage, SyncProgress
 from listings.phones import normalize_phone
+from listings.photo_files import is_photo
 from listings.sync_runner import (
     LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
 )
@@ -584,7 +585,7 @@ class Command(BaseCommand):
                                                 img_url, headers={"user-agent": headers["user-agent"]}, timeout=10.0,
                                             )
                                             content_type = img_res.headers.get("content-type", "")
-                                            if img_res.status_code == 200 and content_type.startswith("image/"):
+                                            if img_res.status_code == 200 and is_photo(content_type, img_res.content):
                                                 await PropertyImage.objects.acreate(
                                                     property=obj,
                                                     image=ContentFile(img_res.content, name=f"ad_{ad_id}_img_{img_index + 1}.jpg"),

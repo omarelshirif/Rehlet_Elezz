@@ -33,9 +33,11 @@ from listings.listing_kind import kind_offered
 from listings.matcher import refresh_latest_match
 from listings.models import Customer, Property, PropertyImage, PropertyMatch, SyncProgress
 from listings.phones import normalize_phone
+from listings.photo_files import is_photo
 from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
 from listings.sync_runner import OVERLAP, describe_item_errors, error_kind, parse_api_datetime
+from listings.videos import looks_like_video
 
 from .sync_ads import get_random_headers, responsible_contact
 
@@ -327,11 +329,13 @@ class Command(BaseCommand):
                 # Photos are on another host, so the token isn't sent with them.
                 response = client.get(url, headers={"user-agent": get_random_headers("")["user-agent"]}, timeout=15.0)
                 content_type = response.headers.get("content-type", "")
-                if response.status_code == 200 and content_type.startswith("image/"):
+                if response.status_code == 200 and is_photo(content_type, response.content):
                     PropertyImage.objects.create(
                         property=prop, image=ContentFile(response.content, name=f"mkt_{ad_id}_img_{number}.jpg"),
                     )
-                elif response.status_code == 200 and content_type.startswith("video/"):
+                elif response.status_code == 200 and (
+                    content_type.startswith("video/") or looks_like_video(response.content[:16])
+                ):
                     pass  # a video with no type and an unusual file name: not a photo, not a failure
                 else:
                     self.photo_failures[f"HTTP {response.status_code}"] += 1

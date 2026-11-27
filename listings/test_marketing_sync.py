@@ -1,6 +1,10 @@
+import tempfile
+from collections import Counter
 from datetime import timedelta
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest import mock
+
+from PIL import Image
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -207,6 +211,29 @@ class MarketingSyncTests(APITestCase):
             {"url": "https://x/clip.MP4?v=2"}, {"url": "https://x/3.webp", "type": "IMAGE"},
         ]}}
         self.assertEqual(marketing.numbered_photos(ad), [(1, "https://x/1.jpg"), (3, "https://x/3.webp")])
+
+    def test_a_photo_the_host_does_not_call_a_photo_is_still_saved(self):
+        picture = BytesIO()
+        Image.new("RGB", (40, 30), "white").save(picture, "WEBP")
+        answers = {
+            "https://x/1.webp": ("application/octet-stream", picture.getvalue()),
+            "https://x/2.bin": ("application/octet-stream", b"not a picture at all"),
+            "https://x/3.mov": ("application/octet-stream", b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 20),
+        }
+
+        class Client:
+            def get(self, url, **kwargs):
+                content_type, content = answers[url]
+                return mock.Mock(status_code=200, headers={"content-type": content_type}, content=content)
+
+        prop = Property.objects.create(title="t", external_id="a" * 24, city="الرياض")
+        command = marketing.Command()
+        command.photo_failures = Counter()
+        with mock.patch.object(marketing.time, "sleep"), override_settings(MEDIA_ROOT=tempfile.mkdtemp()):
+            command._download_photos(Client(), prop, "a" * 24, list(enumerate(answers, start=1)))
+        self.assertEqual(prop.images.count(), 1)
+        self.assertIn("img_1", prop.images.get().image.name)
+        self.assertEqual(dict(command.photo_failures), {"HTTP 200": 1})  # the junk file; the video is no failure
 
     def test_a_broker_listing_with_photos_from_the_ads_sync_gets_no_second_copy(self):
         ad_id = "c" * 24
