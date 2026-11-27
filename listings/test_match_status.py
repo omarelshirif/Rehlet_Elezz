@@ -13,7 +13,7 @@ class MatchVisibilityTests(APITestCase):
             customer=customer, purpose="للبيع", property_type="شقة", property_category="شقق وغرف",
             request_type="شراء", city="الرياض", district="الملقا", max_price=500000,
         )
-        common = dict(city="الرياض", purpose="للبيع", property_type="شقة", district="الملقا")
+        common = dict(city="الرياض", purpose="للبيع", property_type="شقة", district="الملقا", image_count=1)
         self.good = self._match(Property.objects.create(title="fits", external_id="v1", price_display="400,000", **common))
         self.weak = self._match(Property.objects.create(title="far over", external_id="v2", price_display="5,000,000", **common))
         self.url = f"/api/employee/requests/{self.request_obj.id}/matches/"
@@ -54,6 +54,34 @@ class MatchVisibilityTests(APITestCase):
         self.assertEqual(self.client.get(self.url).data["hidden_matches"], 0)
 
 
+class LandWithoutPhotosTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(User.objects.create_user(username="s8", password="pw12345678", is_staff=True))
+        customer = Customer.objects.create(name="Buyer", phone="0500000022")
+        common = dict(city="الرياض", purpose="للبيع", district="الملقا", price_display="400,000", image_count=0)
+        self.land_request = PropertyRequest.objects.create(
+            customer=customer, purpose="للبيع", property_type="أرض", request_type="شراء",
+            city="الرياض", district="الملقا", max_price=500000,
+        )
+        self.flat_request = PropertyRequest.objects.create(
+            customer=customer, purpose="للبيع", property_type="شقة", request_type="شراء",
+            city="الرياض", district="الملقا", max_price=500000,
+        )
+        self.land = Property.objects.create(title="land", external_id="l1", property_type="أرض سكنية", **common)
+        self.flat = Property.objects.create(title="flat", external_id="l2", property_type="شقة", **common)
+
+    def _shown(self, request_obj):
+        data = self.client.get(f"/api/employee/requests/{request_obj.id}/matches/").data
+        return [match["property"]["id"] for match in data["matches"]]
+
+    def test_land_shows_without_photos_and_other_listings_do_not(self):
+        self.assertEqual(self._shown(self.land_request), [self.land.id])
+        self.assertEqual(self._shown(self.flat_request), [])
+        self.land_request.refresh_from_db()
+        self.flat_request.refresh_from_db()
+        self.assertEqual((self.land_request.visible_matches, self.flat_request.visible_matches), (1, 0))
+
+
 class MatchStatusTests(APITestCase):
     def setUp(self):
         customer = Customer.objects.create(name="Buyer", phone="0500000022")
@@ -63,6 +91,7 @@ class MatchStatusTests(APITestCase):
         )
         prop = Property.objects.create(
             title="t", external_id="v3", city="الرياض", purpose="للبيع", property_type="شقة", district="الملقا",
+            image_count=1,
         )
         self.match = PropertyMatch.objects.get(request=request_obj, property=prop)
         self.url = f"/api/employee/matches/{self.match.id}/"

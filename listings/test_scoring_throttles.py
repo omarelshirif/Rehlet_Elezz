@@ -4,6 +4,7 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 
@@ -15,8 +16,9 @@ def req(min_price=None, max_price=None, area=None, purpose="للبيع"):
     return {"min_price": min_price, "max_price": max_price, "area": area, "purpose": purpose}
 
 
-def prop(price="0", area=None, purpose="للبيع", period=""):
-    return {"price_display": price, "area": area, "purpose": purpose, "rent_period": period}
+def prop(price="0", area=None, purpose="للبيع", period="", days_old=0):
+    listed = timezone.now() - timezone.timedelta(days=days_old)
+    return {"price_display": price, "area": area, "purpose": purpose, "rent_period": period, "listed_at": listed}
 
 
 class ScoreTests(SimpleTestCase):
@@ -26,24 +28,24 @@ class ScoreTests(SimpleTestCase):
             100,
         )
 
-    def test_nothing_to_compare_stays_in_the_middle(self):
-        self.assertEqual(matcher.score_match(req(), prop()), 70)
+    def test_nothing_to_compare_shows_every_listing_newest_first(self):
+        self.assertEqual(matcher.score_match(req(), prop()), 100)
+        self.assertEqual(matcher.score_match(req(), prop(days_old=400)), matcher.MIN_VISIBLE_SCORE)
 
-    def test_within_budget_ranks_above_unknown_and_unknown_above_over_budget(self):
+    def test_within_budget_and_unknown_show_and_far_over_budget_does_not(self):
         within = matcher.score_match(req(max_price=Decimal("500000")), prop("400,000"))
         unknown = matcher.score_match(req(), prop())
         over = matcher.score_match(req(max_price=Decimal("500000")), prop("900,000"))
-        self.assertGreater(within, unknown)
-        self.assertGreater(unknown, over)
+        self.assertGreaterEqual(within, matcher.MIN_VISIBLE_SCORE)
+        self.assertGreaterEqual(unknown, matcher.MIN_VISIBLE_SCORE)
+        self.assertLess(over, matcher.MIN_VISIBLE_SCORE)
 
     def test_score_falls_gradually_past_the_budget(self):
         budget = req(max_price=Decimal("500000"))
-        slightly = matcher.score_match(budget, prop("525,000"))
-        far = matcher.score_match(budget, prop("600,000"))
-        beyond = matcher.score_match(budget, prop("5,000,000"))
-        self.assertGreater(slightly, far)
-        self.assertGreater(far, beyond)
-        self.assertEqual(beyond, matcher.BASE_POINTS + 10)
+        scores = [matcher.score_match(budget, prop(price)) for price in ("500,000", "510,000", "525,000", "560,000")]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual(len(set(scores)), 4)
+        self.assertLess(matcher.score_match(budget, prop("600,000")), matcher.MIN_VISIBLE_SCORE)
 
     def test_a_single_budget_figure_is_a_ceiling(self):
         same = Decimal("500000")
@@ -113,9 +115,9 @@ class StoredScoreTests(TestCase):
     def _match(self):
         return PropertyMatch.objects.get(request=self.request_obj, property=self.prop)
 
-    def test_new_match_gets_a_real_score(self):
-        self.assertLess(self._match().match_score, 100)
-        self.assertGreater(self._match().match_score, matcher.BASE_POINTS)
+    def test_new_match_is_scored_on_what_the_request_names(self):
+        # Only a budget was named, and the listing is inside it.
+        self.assertEqual(self._match().match_score, 100)
 
     def test_price_change_updates_score_and_keeps_employee_marks(self):
         PropertyMatch.objects.filter(pk=self._match().pk).update(is_handled=True, is_sent_to_customer=True)

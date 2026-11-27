@@ -3,8 +3,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchAccount, postAsAccount, type Account } from "@/lib/account";
-import { apiPost, ApiError, firstFieldError } from "@/lib/api";
-import { PROPERTY_TYPE_CHOICES, REQUEST_TYPE_CHOICES } from "@/lib/types";
+import { apiGet, apiPost, ApiError, firstFieldError } from "@/lib/api";
+import MultiPicker from "@/components/MultiPicker";
+import { PROPERTY_TYPE_CHOICES, REQUEST_TYPE_CHOICES, type RequestFormOptions } from "@/lib/types";
+
+// Until our own lists arrive, and if they can't be read.
+const FALLBACK_OPTIONS: RequestFormOptions = {
+  property_types: [...PROPERTY_TYPE_CHOICES],
+  cities: [{ name: "الرياض", region: "منطقة الرياض" }],
+  regions: ["منطقة الرياض"],
+  districts: {},
+};
 
 interface FormState {
   request_type: string;
@@ -39,6 +48,22 @@ export default function PropertyRequestPage() {
   );
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [account, setAccount] = useState<Account | null>(null);
+  const [options, setOptions] = useState<RequestFormOptions>(FALLBACK_OPTIONS);
+
+  useEffect(() => {
+    let active = true;
+    apiGet<RequestFormOptions>("/property-requests/options/")
+      .then((data) => {
+        const first = data.property_types[0];
+        if (!active || !first) return;
+        setOptions(data);
+        setForm((prev) => ({ ...prev, property_type: first, property_category: first }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -61,6 +86,11 @@ export default function PropertyRequestPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.district) {
+      setStatus("error");
+      setErrorMsg("اختر حيًا واحدًا على الأقل.");
+      return;
+    }
     setStatus("sending");
     setErrorMsg("");
     try {
@@ -199,9 +229,9 @@ export default function PropertyRequestPage() {
                   update("property_type", e.target.value);
                   update("property_category", e.target.value);
                 }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
               >
-                {PROPERTY_TYPE_CHOICES.map((choice) => (
+                {options.property_types.map((choice) => (
                   <option key={choice} value={choice}>
                     {choice}
                   </option>
@@ -210,43 +240,62 @@ export default function PropertyRequestPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-slate-600 mb-1">
                 المنطقة
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={form.region}
                 onChange={(e) => update("region", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+              >
+                {options.regions.map((region) => (
+                  <option key={region} value={region}>
+                    {region}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-600 mb-1">
                 المدينة
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={form.city}
-                onChange={(e) => update("city", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
+                onChange={(e) => {
+                  const city = options.cities.find((item) => item.name === e.target.value);
+                  // Districts belong to their city, so the chosen ones start over.
+                  setForm((prev) => ({
+                    ...prev,
+                    city: e.target.value,
+                    region: city?.region || prev.region,
+                    district: "",
+                  }));
+                }}
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+              >
+                {options.cities.map((city) => (
+                  <option key={city.name} value={city.name}>
+                    {city.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1">
-                الحي
-              </label>
-              <input
-                type="text"
-                required
-                value={form.district}
-                onChange={(e) => update("district", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
-            </div>
+          </div>
+
+          <div>
+            <label htmlFor="district" className="block text-sm font-medium text-slate-600 mb-1">
+              الأحياء (يمكن اختيار أكثر من حي)
+            </label>
+            <MultiPicker
+              id="district"
+              value={form.district}
+              options={options.districts[form.city] ?? []}
+              onChange={(value) => update("district", value)}
+            />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

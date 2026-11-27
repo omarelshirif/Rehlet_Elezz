@@ -20,7 +20,7 @@ export function sourceDateText(date: string | null, addedAt: string): string {
 export default function SourceDate({ date, addedAt }: { date: string | null; addedAt: string }) {
   if (date) return <time dateTime={date}>{formatDate(date)}</time>;
   return (
-    <time dateTime={addedAt} title={NOT_FROM_SOURCE} className="text-slate-400">
+    <time dateTime={addedAt} title={NOT_FROM_SOURCE} className="text-slate-500">
       أُضيف {formatDate(addedAt)}
     </time>
   );

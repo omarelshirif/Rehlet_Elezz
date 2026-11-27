@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition } from "react";
+import { CUSTOMER_IDENTITIES, identityLabel } from "@/components/CustomerIdentity";
 import FilterMenu from "@/components/FilterMenu";
 import { ChecklistPanel, DatePanel, RangePanel, type RangeChoice } from "@/components/FilterPanels";
 import { Spinner } from "@/components/PendingMark";
@@ -24,6 +25,13 @@ const COUNT_CHOICES: readonly RangeChoice[] = [
   { label: "أكثر من 100", min: 101 },
 ];
 
+// Whether anything was sent to the customer for the request, from any of the three lists.
+const SENT_CHOICES = [
+  { value: "yes", label: "تم الإرسال" },
+  { value: "no", label: "لم يُرسل بعد" },
+] as const;
+const sentLabel = (value?: string) => SENT_CHOICES.find((choice) => choice.value === value)?.label;
+
 const listOf = (value?: string) => (value ? value.split(",").filter(Boolean) : []);
 
 function rangeText(min?: string, max?: string, unit = ""): string | undefined {
@@ -38,9 +46,13 @@ interface Props {
   values: MatchFilterValues;
   /** Sort and page size, kept when the filters change. */
   keep: Record<string, string | undefined>;
+  /** Requests our own listings fit; the button shows only on a list that has them. */
+  oursCount?: number;
+  /** The filters by match score and by number of matches; off on the plain list of requests. */
+  matchNumbers?: boolean;
 }
 
-export default function MatchFilters({ options, values, keep }: Props) {
+export default function MatchFilters({ options, values, keep, oursCount = 0, matchNumbers = true }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
@@ -75,6 +87,8 @@ export default function MatchFilters({ options, values, keep }: Props) {
     );
   };
 
+  const identities = listOf(values.identity).filter((value) => identityLabel(value));
+
   const chips = [
     ...(["type", "category", "city", "district"] as const).flatMap((name) =>
       listOf(values[name]).map((value) => ({
@@ -93,6 +107,20 @@ export default function MatchFilters({ options, values, keep }: Props) {
             remove: () => apply({ date_from: undefined, date_to: undefined }),
           },
         ]
+      : []),
+    ...identities.map((value) => ({
+      key: `identity-${value}`,
+      label: identityLabel(value) ?? "",
+      remove: () => apply({ identity: identities.filter((v) => v !== value).join(",") || undefined }),
+    })),
+    ...(values.serious === "yes"
+      ? [{ key: "serious", label: "طلبات جادة فقط", remove: () => apply({ serious: undefined }) }]
+      : []),
+    ...(values.ours === "yes"
+      ? [{ key: "ours", label: "عقاراتنا فقط", remove: () => apply({ ours: undefined }) }]
+      : []),
+    ...(sentLabel(values.sent)
+      ? [{ key: "sent", label: sentLabel(values.sent) ?? "", remove: () => apply({ sent: undefined }) }]
       : []),
     ...(values.score_min || values.score_max
       ? [
@@ -117,9 +145,52 @@ export default function MatchFilters({ options, values, keep }: Props) {
   const clearAll = () => apply(Object.fromEntries(MATCH_FILTERS.map((name) => [name, undefined])));
 
   return (
-    <section aria-label="فلاتر التوافقات" className="mb-5">
+    <section aria-label={matchNumbers ? "فلاتر التوافقات" : "تصنيفات الطلبات"} className="mb-5">
       <div className="flex flex-wrap items-center gap-2">
+        {(oursCount > 0 || values.ours === "yes") && (
+          <button
+            type="button"
+            aria-pressed={values.ours === "yes"}
+            onClick={() => apply({ ours: values.ours === "yes" ? undefined : "yes" })}
+            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
+              values.ours === "yes"
+                ? "border-gold bg-gold text-navy"
+                : "border-gold/60 bg-gold/10 text-gold-deep hover:border-gold"
+            }`}
+          >
+            عقاراتنا فقط ({oursCount})
+          </button>
+        )}
         {checklist("type", "نوع الطلب", options.types)}
+        <button
+          type="button"
+          aria-pressed={values.serious === "yes"}
+          onClick={() => apply({ serious: values.serious === "yes" ? undefined : "yes" })}
+          className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium whitespace-nowrap transition ${
+            values.serious === "yes"
+              ? "border-navy bg-navy text-white"
+              : "border-line bg-white text-slate-700 hover:border-slate-400"
+          }`}
+        >
+          طلبات جادة فقط
+        </button>
+        <FilterMenu label="هوية العميل" summary={identities.length ? String(identities.length) : undefined}>
+          {(close) => (
+            // The panel shows and returns the Arabic names; the address keeps the short values.
+            <ChecklistPanel
+              options={CUSTOMER_IDENTITIES.map((choice) => ({
+                value: choice.label,
+                count: options.identities?.find((option) => option.value === choice.value)?.count ?? 0,
+              }))}
+              chosen={identities.map((value) => identityLabel(value) ?? "")}
+              onApply={(labels) => {
+                const picked = CUSTOMER_IDENTITIES.filter((choice) => labels.includes(choice.label));
+                apply({ identity: picked.map((choice) => choice.value).join(",") || undefined });
+                close();
+              }}
+            />
+          )}
+        </FilterMenu>
         <FilterMenu label="التاريخ" summary={values.date_from || values.date_to ? "✓" : undefined}>
           {(close) => (
             <DatePanel
@@ -135,6 +206,8 @@ export default function MatchFilters({ options, values, keep }: Props) {
         {checklist("category", "التصنيف", options.categories, "ابحث عن تصنيف")}
         {checklist("city", "المدينة", options.cities)}
         {checklist("district", "الحي", options.districts, "ابحث عن حي")}
+        {matchNumbers && (
+          <>
         <FilterMenu label="التطابق" summary={rangeText(values.score_min, values.score_max, "%")}>
           {(close) => (
             <RangePanel
@@ -160,6 +233,34 @@ export default function MatchFilters({ options, values, keep }: Props) {
                 close();
               }}
             />
+          )}
+        </FilterMenu>
+          </>
+        )}
+        <FilterMenu label="الإرسال للعميل" summary={sentLabel(values.sent)}>
+          {(close) => (
+            <div className="flex flex-col gap-1 p-2" role="radiogroup" aria-label="الإرسال للعميل">
+              {[{ value: undefined, label: "الكل" }, ...SENT_CHOICES].map((choice) => {
+                const selected = sentLabel(values.sent) ? values.sent === choice.value : !choice.value;
+                return (
+                  <button
+                    key={choice.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      apply({ sent: choice.value });
+                      close();
+                    }}
+                    className={`rounded-lg px-3 py-2 text-right text-sm font-medium transition ${
+                      selected ? "bg-navy text-white" : "text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {choice.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </FilterMenu>
         {pending && <Spinner className="text-navy ms-1" />}

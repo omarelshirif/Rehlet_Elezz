@@ -4,6 +4,7 @@ import { employeeFetch, ApiServerError } from "@/lib/api-server";
 import type { PropertyDetail, StaffMember } from "@/lib/types";
 import EditForm, { type EditField } from "@/components/EditForm";
 import PropertyImagesEditor from "@/components/PropertyImagesEditor";
+import PropertyVideosEditor from "@/components/PropertyVideosEditor";
 
 export const dynamic = "force-dynamic";
 
@@ -113,6 +114,7 @@ export default async function EditPropertyPage({
           deleteConfirm="هل تريد حذف هذا العقار؟ لن يظهر للزوار ولا في المطابقات."
         />
         <PropertyImagesEditor propertyId={property.id} initialImages={property.images} />
+        <PropertyVideosEditor propertyId={property.id} initialVideos={property.videos ?? []} />
       </div>
     </div>
   );

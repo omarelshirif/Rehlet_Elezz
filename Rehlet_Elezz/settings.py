@@ -50,6 +50,18 @@ BACKGROUND_SYNC_ENABLED = os.environ.get('BACKGROUND_SYNC_ENABLED', 'True') == '
 
 # Credentials for the data sources, kept in .env and never in code
 DEALAPP_TOKEN = os.environ.get('DEALAPP_TOKEN', '')
+# Asking DealApp for customers' numbers is recorded as this account contacting them, and
+# DealApp put the account under review after about 100 in a row. This is the automatic pulling
+# (with the sync, and for old requests); the employee's button for one request always works.
+DEALAPP_PULL_PHONES = os.environ.get('DEALAPP_PULL_PHONES', 'True') == 'True'
+# The most numbers pulled automatically in any 24 hours. DealApp allows an account 100 contacts a
+# day and the owner chose to use them all here (2026-11-27), so none is left for what the staff
+# do in DealApp's own app on the same day.
+DEALAPP_PHONE_DAILY_LIMIT = int(os.environ.get('DEALAPP_PHONE_DAILY_LIMIT', '100'))
+# Haraj numbers for posts that have a match, read through the platform's signed-in Haraj
+# window. Every press of a contact button there is recorded on the account, so there's a limit.
+HARAJ_PULL_PHONES = os.environ.get('HARAJ_PULL_PHONES', 'True') == 'True'
+HARAJ_PHONE_DAILY_LIMIT = int(os.environ.get('HARAJ_PHONE_DAILY_LIMIT', '100'))
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '')
 # Hourly Telegram summary of new matches. Alerts in the employee panel are always on.
@@ -159,6 +171,10 @@ else:
             # instead of failing with "database is locked" after the default 5s.
             'OPTIONS': {
                 'timeout': 30,
+                # A write waits its turn from the first statement. Without this, a transaction
+                # that reads and then writes is refused at once with "database is locked" when
+                # another writer got in between, however long the timeout is.
+                'transaction_mode': 'IMMEDIATE',
                 # WAL lets the site keep reading and writing during long background syncs.
                 'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
             },

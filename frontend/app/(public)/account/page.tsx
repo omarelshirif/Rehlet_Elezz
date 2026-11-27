@@ -2,28 +2,32 @@ import Link from "next/link";
 import Pagination from "@/components/Pagination";
 import PropertyCard from "@/components/PropertyCard";
 import { accountListFetch } from "@/lib/api-server";
-import type { Paginated, PropertyListItem } from "@/lib/types";
+import type { Paginated, PropertyFilterChoices, PropertyListItem } from "@/lib/types";
+import PropertyFilters from "@/components/PropertyFilters";
+import { pickPropertyFilters } from "@/lib/property-filters";
 
 export const dynamic = "force-dynamic";
 
 export default async function FavoritesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
-  const data = await accountListFetch<Paginated<PropertyListItem>>(
-    `/me/favorites/?page=${page}`,
+  const filters = pickPropertyFilters(sp);
+  const data = await accountListFetch<Paginated<PropertyListItem> & { filter_options?: PropertyFilterChoices }>(
+    `/me/favorites/?${new URLSearchParams({ ...filters, page: String(page) }).toString()}`,
     page,
     "/account",
-    sp
+    filters
   );
+  const filtered = Object.keys(filters).length > 0;
 
-  if (data.results.length === 0) {
+  if (data.results.length === 0 && !filtered) {
     return (
       <div className="text-center py-16">
-        <p className="text-slate-400 font-medium mb-4">لم تحفظ أي عقار بعد</p>
+        <p className="text-slate-500 font-medium mb-4">لم تحفظ أي عقار بعد</p>
         <Link href="/" className="inline-block px-6 py-2.5 rounded-lg font-bold bg-navy text-white">
           تصفح العقارات
         </Link>
@@ -33,6 +37,8 @@ export default async function FavoritesPage({
 
   return (
     <>
+      {data.filter_options && <PropertyFilters options={data.filter_options} values={filters} keep={{}} />}
+      {data.results.length === 0 && <p className="text-center text-slate-500 font-medium py-16">لا توجد نتائج بهذه التصنيفات</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {data.results.map((property) => (
           <PropertyCard
@@ -49,7 +55,7 @@ export default async function FavoritesPage({
         count={data.count}
         totalPages={data.total_pages}
         pageSize={data.page_size}
-        searchParams={{}}
+        searchParams={filters}
       />
     </>
   );

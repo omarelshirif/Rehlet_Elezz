@@ -21,6 +21,7 @@ def make_property(**kwargs):
         district='الشاطئ',
         price_display='500,000',
         is_agency_property=True,
+        image_count=1,  # matches only show for listings with photos
     )
     defaults.update(kwargs)
     return Property.objects.create(**defaults)

@@ -56,11 +56,11 @@ export function ChecklistPanel({
                 className="size-4 accent-navy"
               />
               <span className="flex-1 text-slate-800">{option.value}</span>
-              <span className="text-xs text-slate-400">{NUMBER.format(option.count)}</span>
+              <span className="text-xs text-slate-500">{NUMBER.format(option.count)}</span>
             </label>
           </li>
         ))}
-        {shown.length === 0 && <li className="px-2 py-4 text-center text-sm text-slate-400">لا توجد نتائج</li>}
+        {shown.length === 0 && <li className="px-2 py-4 text-center text-sm text-slate-500">لا توجد نتائج</li>}
       </ul>
       <MenuActions onClear={() => setTicked(new Set())} onApply={() => onApply([...ticked])} />
     </>

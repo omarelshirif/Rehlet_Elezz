@@ -172,3 +172,63 @@ class PasswordChangeTests(AccountCase):
         self.assertTrue(self.user.check_password('Another-Strong-2026!'))
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post('/api/auth/refresh/', {'refresh': refresh}).status_code, 401)
+
+
+class AccountListFilterTests(AccountCase):
+    """A visitor's own lists take the same kind of filters as the public list."""
+
+    def test_saved_listings_filter_and_count_only_their_own(self):
+        villa = Property.objects.create(
+            title='فيلا', external_id='2', city='الرياض', district='النرجس', purpose='للإيجار', property_type='فيلا',
+        )
+        Favorite.objects.create(user=self.user, property=self.listing)
+        Favorite.objects.create(user=self.user, property=villa)
+        Favorite.objects.create(user=self.other, property=villa)
+
+        data = self.client.get('/api/me/favorites/?property_type=فيلا').data
+        self.assertEqual([row['id'] for row in data['results']], [villa.id])
+        self.assertEqual(
+            data['filter_options']['types'], [{'value': 'شقة', 'count': 1}, {'value': 'فيلا', 'count': 1}],
+        )
+
+    def test_requests_filter_by_type_and_district(self):
+        self.client.post('/api/me/requests/', self._request_payload(), format='json')
+        self.client.post(
+            '/api/me/requests/',
+            self._request_payload(request_type='إيجار', property_type='فيلا', property_category='فيلا', district='النرجس'),
+            format='json',
+        )
+        data = self.client.get('/api/me/requests/?district=النرجس').data
+        self.assertEqual([row['property_type'] for row in data['results']], ['فيلا'])
+        self.assertEqual(self.client.get('/api/me/requests/?type=شراء').data['count'], 1)
+        self.assertEqual(sorted(data['filter_options']), ['categories', 'districts', 'types'])
+        self.assertEqual(len(data['filter_options']['districts']), 2)
+        # A staff-only filter in the address changes nothing for a visitor.
+        self.assertEqual(self.client.get('/api/me/requests/?serious=yes').data['count'], 2)
+
+    def test_inquiries_filter_by_status(self):
+        Inquiry.objects.create(customer=Customer.objects.create(name='x', phone='0512345671'),
+                               property=self.listing, submitted_by=self.user, status='new')
+        Inquiry.objects.create(customer=Customer.objects.create(name='y', phone='0512345672'),
+                               property=self.listing, submitted_by=self.user, status='contacted')
+        data = self.client.get('/api/me/inquiries/?status=contacted').data
+        self.assertEqual(data['count'], 1)
+        self.assertEqual(
+            sorted((row['value'], row['label'], row['count']) for row in data['filter_options']['statuses']),
+            [('contacted', 'تم التواصل', 1), ('new', 'جديد', 1)],
+        )
+
+    def test_a_requests_matches_filter_like_any_list_of_listings(self):
+        self.client.post('/api/me/requests/', self._request_payload(), format='json')
+        mine = PropertyRequest.objects.get(submitted_by=self.user)
+        other = Property.objects.create(
+            title='شقة 2', external_id='3', city='الرياض', district='الملقا', purpose='للبيع',
+            property_type='شقة', price_display='900,000',
+        )
+        PropertyMatch.objects.update_or_create(request=mine, property=self.listing, defaults={'match_score': 90})
+        PropertyMatch.objects.update_or_create(request=mine, property=other, defaults={'match_score': 90})
+        url = f'/api/me/requests/{mine.id}/matches/'
+        self.assertEqual(self.client.get(url).data['count'], 2)
+        data = self.client.get(f'{url}?min_price=500000').data
+        self.assertEqual([row['id'] for row in data['results']], [other.id])
+        self.assertEqual(data['filter_options']['types'], [{'value': 'شقة', 'count': 2}])

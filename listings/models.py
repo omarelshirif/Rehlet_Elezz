@@ -1,7 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
-import urllib.parse
 
 from .phones import normalize_phone
 
@@ -50,8 +49,14 @@ class Customer(models.Model):
     phone          = models.CharField(max_length=20, unique=True, null=True, blank=True)
     email          = models.EmailField(null=True, blank=True)
     customer_type  = models.CharField(max_length=10, choices=CUSTOMER_TYPES, default='buyer')
+    # What the customer signed up on DealApp as; empty until the source says (and for our own customers).
+    SEEKER, OWNER, BROKER = 'seeker', 'owner', 'broker'
+    IDENTITIES = [(SEEKER, 'باحث عن عقار'), (OWNER, 'مالك عقار'), (BROKER, 'وسيط عقاري')]
+    identity       = models.CharField(max_length=10, choices=IDENTITIES, blank=True, default='', db_index=True, editable=False, verbose_name="هوية العميل")
     # Empty for a customer with nothing on file from before this was recorded.
     created_at     = models.DateTimeField(auto_now_add=True, null=True, db_index=True)
+    # When DealApp handed the number over; the daily limit on asking counts these.
+    phone_pulled_at = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
 
     def save(self, *args, **kwargs):
         self.phone = normalize_phone(self.phone)
@@ -59,6 +64,32 @@ class Customer(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CustomerName(models.Model):
+    """Another name the same customer came with. The number is who the customer is, so a
+    different name on the same number is written here instead of making a second customer."""
+    SOURCES = [
+        ('dealapp', 'ديل أب'),
+        ('site', 'الموقع'),
+        ('staff', 'موظف'),
+        ('whatsapp', 'واتساب'),
+        ('listing', 'إعلان عقار'),
+        ('renamed', 'الاسم قبل تعديله'),
+        ('merge', 'عميل اندمج معه لنفس الرقم'),
+    ]
+    customer      = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='names')
+    name          = models.CharField(max_length=200)
+    source        = models.CharField(max_length=10, choices=SOURCES, blank=True, default='')
+    first_seen_at = models.DateTimeField(default=timezone.now)
+    last_seen_at  = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['customer', 'name'], name='one_row_per_customer_name')]
+        ordering = ['-last_seen_at', '-id']
+
+    def __str__(self):
+        return f"{self.name} ({self.customer_id})"
 
 
 class Property(models.Model):
@@ -112,6 +143,14 @@ class Property(models.Model):
 
     advertiser_name  = models.CharField(max_length=255, null=True, blank=True)
     advertiser_phone = models.CharField(max_length=50, null=True, blank=True)
+
+    # Where the listing came from on DealApp: a public ad, an owner asking for their property to be
+    # marketed, or a broker offering a share of the commission to whoever sells it.
+    AD, OWNER, BROKER = "ad", "owner", "broker"
+    LISTING_KINDS = [(AD, "إعلان"), (OWNER, "عقار مالك"), (BROKER, "عقار وسيط")]
+    listing_kind = models.CharField(max_length=10, choices=LISTING_KINDS, default=AD, db_index=True)
+    # For a broker's listing: the share of the commission they give whoever closes the deal, in percent.
+    commission_share = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="نسبتنا من السعي %")
 
     link           = models.URLField(max_length=500, null=True, blank=True, verbose_name="رابط الإعلان")
     created_at     = models.DateTimeField(auto_now_add=True)
@@ -210,9 +249,21 @@ class PropertyRequest(models.Model):
     # DealApp marks some requests as serious; ours and the site's never are.
     is_serious     = models.BooleanField(default=False, editable=False, verbose_name="طلب جاد")
     link           = models.URLField(null=True, blank=True, verbose_name="رابط الطلب الأصلي")
+    # What the customer wrote with the request at its source.
+    customer_note  = models.TextField(blank=True, default="", verbose_name="ملاحظة العميل")
+    # The least the customer wants, from their note or from the staff; empty when nobody said.
+    min_rooms      = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="أقل عدد غرف")
+    min_bathrooms  = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="أقل عدد دورات مياه")
+    min_livings    = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="أقل عدد صالات")
+    # DealApp asks whether a new property is preferred; empty when the source didn't say.
+    prefers_new    = models.BooleanField(null=True, blank=True, verbose_name="يفضل عقارًا جديدًا")
+    # What the staff learned talking to the customer; only staff see it, and no sync touches it.
+    staff_notes    = models.TextField(blank=True, default="", verbose_name="ملاحظات الموظفين")
     matched_at     = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
     assigned_to    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_requests', verbose_name="الموظف المسؤول")
 
+    # What an employee changed on a synced request, so the next sync leaves it alone.
+    staff_edited_fields = models.JSONField(default=list, blank=True, editable=False)
     # Whether the request is still open at its source (see the check_listings command).
     is_active         = models.BooleanField(default=True, db_index=True)
     source_checked_at = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
@@ -224,6 +275,13 @@ class PropertyRequest(models.Model):
     best_match_score  = models.IntegerField(default=0, editable=False)
     # How many visible matches it has, kept here so the match list can filter and sort by it.
     visible_matches   = models.IntegerField(default=0, editable=False)
+    # The same three, counting only owners' listings and only brokers' listings, for their own lists.
+    owner_latest_match_at  = models.DateTimeField(null=True, blank=True, editable=False)
+    owner_best_match_score = models.IntegerField(default=0, editable=False)
+    owner_matches          = models.IntegerField(default=0, editable=False)
+    broker_latest_match_at  = models.DateTimeField(null=True, blank=True, editable=False)
+    broker_best_match_score = models.IntegerField(default=0, editable=False)
+    broker_matches          = models.IntegerField(default=0, editable=False)
     # Set only when sent while signed in; that's what makes it show under the user's account.
     submitted_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_requests', editable=False)
 
@@ -239,6 +297,15 @@ class PropertyRequest(models.Model):
         self.price_display = budget_display(self.min_price, self.max_price) or self.price_display
         if self.requested_at is None and not self.external_id:
             self.requested_at = timezone.now()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and self.staff_edited_fields:
+            # Sync saves name the fields it changes; what an employee corrected stays as they left it.
+            kept = set(self.staff_edited_fields)
+            if kept & {"min_price", "max_price"}:
+                kept.add("price_display")
+            if kept & {"property_type", "purpose"}:
+                kept |= {"title", "request_type"}
+            kwargs["update_fields"] = set(update_fields) - kept
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -258,6 +325,16 @@ class PropertyImage(models.Model):
 
     def __str__(self):
         return f"صورة لـ {self.property.title}"
+
+
+class PropertyVideo(models.Model):
+    """A video of the listing, to send the customer with its photos."""
+    property   = models.ForeignKey(Property, related_name='videos', on_delete=models.CASCADE)
+    video      = models.FileField(upload_to='properties/videos/')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"فيديو لـ {self.property.title}"
 
 
 class Inquiry(models.Model):
@@ -295,6 +372,9 @@ class PropertyMatch(models.Model):
     created_at           = models.DateTimeField(auto_now_add=True, db_index=True)
     is_handled           = models.BooleanField(default=False, verbose_name="تم التواصل؟")
     notified_at          = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
+    # Who told the platform the message went out, and when; empty for sends from before this was kept.
+    sent_at              = models.DateTimeField(null=True, blank=True, editable=False)
+    sent_by              = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', editable=False)
 
     class Meta:
         unique_together = ('request', 'property')
@@ -305,58 +385,13 @@ class PropertyMatch(models.Model):
         return f"تطابق: {self.property.title} لـ {self.request.customer.name}"
 
     def generate_whatsapp_link(self):
-        from django.conf import settings
+        from .whatsapp import message_for, send_link
 
-        phone = self.request.customer.phone
-        if not phone:
-            return None
-
-        from .matcher import rent_period_of
-
-        period_note = {"daily": " يوميًا", "monthly": " شهريًا", "annual": " سنويًا"}.get(rent_period_of(self.property), "")
-        prop = self.property
-        price = prop.price_display
-        price_text = f"{price} ر.س{period_note}" if price and price != "0" else "عند التواصل"
-        area_text = f"{float(prop.area):,.2f}".rstrip("0").rstrip(".") + " م²" if prop.area else None
-        # Only what's known, so a listing with no area doesn't say "غير محدد" to a customer.
-        rows = "\n".join(
-            f"{label}: {value}"
-            for label, value in (
-                ("🏠 نوع العقار", prop.property_type),
-                ("🎯 الغرض", prop.purpose if prop.purpose != "غير محدد" else None),
-                ("📍 الموقع", prop.address or " - ".join(filter(None, (prop.district, prop.city)))),
-                ("📏 المساحة", area_text),
-                ("🛏️ الغرف", prop.rooms),
-                ("🚿 دورات المياه", prop.bathrooms),
-                ("💰 السعر", price_text),
-            )
-            if value
-        )
-        # A customer can't open an address on this PC, so the link only goes out from a public site.
-        host = urllib.parse.urlparse(settings.FRONTEND_URL).hostname or ""
-        is_public = host not in ("localhost", "127.0.0.1", "::1")
-        details = (
-            f"يمكنك معاينة كافة التفاصيل والصور من هنا:\n"
-            f"{settings.FRONTEND_URL}/properties/{prop.pk}\n\n"
-        ) if is_public else ""
-        # The same message for every customer: only the name and the listing's details change.
-        message = (
-            f"السلام عليكم ورحمة الله، {self.request.customer.name}\n\n"
-            f"معك {settings.AGENCY_NAME}. بناءً على طلبك، وجدنا عقارًا مناسبًا لك:\n\n"
-            f"{rows}\n\n"
-            f"{details}"
-            f"هل ترغب في معرفة المزيد أو تحديد موعد للمعاينة؟\n\n"
-            # The mark keeps the + on the left inside right-to-left text.
-            f"للتواصل: \u200e{settings.AGENCY_PHONE}"
-        )
-
-        encoded_message = urllib.parse.quote(message)
-        # WhatsApp Web, so it goes out from the agency number signed in on this PC.
-        return f"https://web.whatsapp.com/send?phone={phone.lstrip('+')}&text={encoded_message}"
+        return send_link(self.request.customer.phone, message_for(self.request, [self.property]))
 
 
 class SyncState(models.Model):
-    """Progress of one sync task, so runs resume instead of starting over."""
+    """What one sync task is doing and how its last run ended, for the sync panel."""
 
     IDLE, RUNNING, SUCCESS, FAILED = "idle", "running", "success", "failed"
 
@@ -366,9 +401,187 @@ class SyncState(models.Model):
     last_finished_at  = models.DateTimeField(null=True, blank=True)
     last_success_at   = models.DateTimeField(null=True, blank=True)
     last_message      = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"{self.task}: {self.status}"
+
+
+class SourceKey(models.Model):
+    """The account key a source needs, pasted on the sync page and never shown again."""
+
+    source     = models.CharField(max_length=20, unique=True)
+    # Empty when only a refusal is recorded against the key that came from the environment.
+    value      = models.TextField(blank=True, default="")
+    saved_at   = models.DateTimeField(null=True, blank=True)
+    # When the source last refused the key in use; cleared when a new one is saved.
+    refused_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return self.source
+
+
+class HarajContactPress(models.Model):
+    """One press of a Haraj post's contact button from the platform's window. Haraj records
+    each press on the signed-in account, so they are counted against a daily limit and a post
+    is not pressed again by itself."""
+
+    external_id = models.CharField(max_length=100, unique=True)
+    asked_at    = models.DateTimeField(db_index=True)
+    found       = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.external_id
+
+
+class SyncCity(models.Model):
+    """A city DealApp or Aqar lists, under each source's own id, and whether the syncs pull it."""
+
+    name        = models.CharField(max_length=100, unique=True)
+    dealapp_id  = models.CharField(max_length=24, blank=True)
+    aqar_id     = models.PositiveIntegerField(null=True, blank=True)
+    is_selected = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.name
+
+
+class SyncProgress(models.Model):
+    """How far one sync task got in one city, so runs resume instead of starting over
+    and a city added later starts from its own beginning."""
+
+    task              = models.CharField(max_length=20)
+    city              = models.ForeignKey(SyncCity, on_delete=models.CASCADE, related_name="progress")
     checkpoint        = models.DateTimeField(null=True, blank=True, help_text="Everything new up to here is synced")
     full_scan_cursor  = models.DateTimeField(null=True, blank=True, help_text="How far back the running 30-day scan got")
     last_full_scan_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["task", "city"], name="one_progress_per_task_and_city")]
+
     def __str__(self):
-        return f"{self.task}: {self.status}"
+        return f"{self.task} / {self.city}"
+
+
+class DistrictQuarterPrice(models.Model):
+    """What the Real Estate General Authority's indicators platform publishes for one
+    district, one kind of unit and one quarter: how many sale deals and the average price of
+    a square metre in them (see rega.py)."""
+
+    # Under the chosen city's own spelling, the one listings carry.
+    city              = models.CharField(max_length=100)
+    district          = models.CharField(max_length=100)
+    # The Authority's own name for the kind of unit (see rega.UNIT_TYPES).
+    unit_type         = models.CharField(max_length=30)
+    year              = models.PositiveSmallIntegerField()
+    quarter           = models.PositiveSmallIntegerField()
+    deals             = models.PositiveIntegerField(default=0)
+    average_per_metre = models.FloatField(default=0)
+    total_price       = models.FloatField(default=0)
+    total_area        = models.FloatField(default=0)
+    fetched_at        = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["city", "district", "unit_type", "year", "quarter"], name="one_price_per_district_unit_and_quarter",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.city} - {self.district} - {self.unit_type} - {self.year} Q{self.quarter}"
+
+
+class CityIndicator(models.Model):
+    """One figure the Authority's indicators platform publishes about a city as a whole for
+    one period: its average sale price per metre for a kind of unit, a rental price index,
+    the rent-to-income ratio (see rega.city_indicators for the keys)."""
+
+    city       = models.CharField(max_length=100)
+    key        = models.CharField(max_length=80)
+    label      = models.CharField(max_length=150, blank=True, default="")
+    # "2026-Q3" for a quarter, "2026-09" for a month: both sort as text.
+    period     = models.CharField(max_length=8)
+    value      = models.FloatField()
+    # In percent from the period before, where the platform gives it.
+    change     = models.FloatField(null=True, blank=True)
+    # The deals a sale average rests on.
+    count      = models.PositiveIntegerField(null=True, blank=True)
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["city", "key", "period"], name="one_city_indicator_per_period"),
+        ]
+
+    def __str__(self):
+        return f"{self.city} - {self.key} - {self.period}"
+
+
+class DistrictRent(models.Model):
+    """What the Ejar network's documented contracts say about one kind of home in one
+    district over a year: how many contracts and the average rent for a year. It comes from
+    the Authority's detailed rent indicator, a service behind the owner's own login, so it is
+    read through his browser while he is signed in and brought in with the
+    import_district_rents command; nothing pulls it on its own."""
+
+    # Under the chosen city's own spelling, the one listings carry.
+    city           = models.CharField(max_length=100)
+    district       = models.CharField(max_length=100)
+    # The service's own name for the kind of home (see market_prices.RENT_KIND_LABELS).
+    unit_type      = models.CharField(max_length=30)
+    contracts      = models.PositiveIntegerField(default=0)
+    average_yearly = models.FloatField(default=0)
+    # The year the contracts were made in, first and last month: "2025-11", "2026-10".
+    period_from    = models.CharField(max_length=7)
+    period_to      = models.CharField(max_length=7)
+    fetched_at     = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["city", "district", "unit_type"], name="one_rent_per_district_and_unit"),
+        ]
+
+    def __str__(self):
+        return f"{self.city} - {self.district} - {self.unit_type}"
+
+
+class DistrictSupply(models.Model):
+    """How many licensed adverts are up in one district, by the Authority's supply service:
+    every advert on the market, not only this platform's. Read through the owner's browser
+    while he is signed in and brought in with import_district_market, like DistrictRent."""
+
+    city          = models.CharField(max_length=100)
+    district      = models.CharField(max_length=100)
+    # Counted from the service's pages of ten, so within ten of the true figure.
+    active_ads    = models.PositiveIntegerField(default=0)
+    # The kind of unit most advertised there, in the service's own word.
+    top_unit_type = models.CharField(max_length=30, blank=True, default="")
+    fetched_at    = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["city", "district"], name="one_supply_per_district")]
+
+    def __str__(self):
+        return f"{self.city} - {self.district}"
+
+
+class DistrictDeal(models.Model):
+    """One of a district's newest recorded sale deals, as the Authority's deals service lists
+    it (its figures are rounded the way the service shows them). Read through the owner's
+    browser while he is signed in and brought in with import_district_market."""
+
+    city       = models.CharField(max_length=100)
+    district   = models.CharField(max_length=100)
+    unit_type  = models.CharField(max_length=30)
+    value      = models.FloatField()
+    per_metre  = models.FloatField()
+    area       = models.FloatField()
+    # The deal's place in the service's newest-first list for the district.
+    position   = models.PositiveSmallIntegerField()
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["city", "district", "position"], name="one_deal_per_district_and_place")]
+
+    def __str__(self):
+        return f"{self.city} - {self.district} - {self.position}"

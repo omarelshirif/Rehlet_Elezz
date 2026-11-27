@@ -1,9 +1,18 @@
 "use client";
 
 import { firstFieldError } from "@/lib/api";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PROPERTY_TYPE_CHOICES } from "@/lib/types";
+import MultiPicker from "@/components/MultiPicker";
+import { PROPERTY_TYPE_CHOICES, type RequestFormOptions } from "@/lib/types";
+
+// Until our own lists arrive, and if they can't be read.
+const FALLBACK_OPTIONS: RequestFormOptions = {
+  property_types: [...PROPERTY_TYPE_CHOICES],
+  cities: [{ name: "الرياض", region: "منطقة الرياض" }],
+  regions: ["منطقة الرياض"],
+  districts: {},
+};
 
 interface FormState {
   customer_name: string;
@@ -34,12 +43,33 @@ export default function NewEmployeeRequestPage() {
   const [form, setForm] = useState<FormState>(initialState);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [options, setOptions] = useState<RequestFormOptions>(FALLBACK_OPTIONS);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/employee/request-options")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: RequestFormOptions | null) => {
+        if (!active || !data || data.property_types.length === 0) return;
+        setOptions(data);
+        const first = data.property_types[0];
+        if (first) setForm((prev) => ({ ...prev, property_type: first, property_category: "" }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const update = (field: keyof FormState, value: string) =>
     setForm((prev) => ({ ...prev, [field]: value }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.district) {
+      setError("اختر حيًا واحدًا على الأقل.");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -136,13 +166,10 @@ export default function NewEmployeeRequestPage() {
               </label>
               <select
                 value={form.property_type}
-                onChange={(e) => {
-                  update("property_type", e.target.value);
-                  update("property_category", e.target.value);
-                }}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
+                onChange={(e) => update("property_type", e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
               >
-                {PROPERTY_TYPE_CHOICES.map((choice) => (
+                {options.property_types.map((choice) => (
                   <option key={choice} value={choice}>
                     {choice}
                   </option>
@@ -151,43 +178,62 @@ export default function NewEmployeeRequestPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-slate-600 mb-1">
                 المنطقة
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={form.region}
                 onChange={(e) => update("region", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+              >
+                {options.regions.map((region) => (
+                  <option key={region} value={region}>
+                    {region}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-600 mb-1">
                 المدينة
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={form.city}
-                onChange={(e) => update("city", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
+                onChange={(e) => {
+                  const city = options.cities.find((item) => item.name === e.target.value);
+                  // Districts belong to their city, so the chosen ones start over.
+                  setForm((prev) => ({
+                    ...prev,
+                    city: e.target.value,
+                    region: city?.region || prev.region,
+                    district: "",
+                  }));
+                }}
+                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold bg-white"
+              >
+                {options.cities.map((city) => (
+                  <option key={city.name} value={city.name}>
+                    {city.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1">
-                الحي
-              </label>
-              <input
-                type="text"
-                required
-                value={form.district}
-                onChange={(e) => update("district", e.target.value)}
-                className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
-              />
-            </div>
+          </div>
+
+          <div>
+            <label htmlFor="district" className="block text-sm font-medium text-slate-600 mb-1">
+              الأحياء (تقدر تختار أكتر من حي)
+            </label>
+            <MultiPicker
+              id="district"
+              value={form.district}
+              options={options.districts[form.city] ?? []}
+              onChange={(value) => update("district", value)}
+            />
           </div>
 
           <div>

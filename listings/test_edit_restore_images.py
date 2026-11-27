@@ -20,6 +20,7 @@ def make_property(external_id=None, **overrides):
     fields = dict(
         title="عقار", city="الرياض", purpose="للبيع", property_type="شقة",
         district="الملقا", price_display="400,000", external_id=external_id,
+        image_count=1,  # matches only show for listings with photos
     )
     fields.update(overrides)
     return Property.objects.create(**fields)
@@ -135,7 +136,7 @@ class PropertyImagesTests(StaffTestCase):
         return self.client.post(f"/api/employee/properties/{prop.id}/images/", {"images": files}, format="multipart")
 
     def test_add_and_delete_keeps_count_and_removes_the_file(self):
-        prop = make_property("904")
+        prop = make_property("904", image_count=0)
         resp = self._add(prop, [image_file("one.jpg"), image_file("two.jpg")])
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(len(resp.data), 2)

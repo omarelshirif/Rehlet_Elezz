@@ -16,7 +16,7 @@ class MatchListFilterTests(APITestCase):
         self.props = [
             Property.objects.create(
                 title="t", external_id=f"p{i}", city="جدة", purpose="للبيع", property_type="مستودع",
-                district="بعيد", price_display="1",
+                district="بعيد", price_display="1", image_count=1,
             )
             for i in range(6)
         ]
@@ -89,6 +89,42 @@ class MatchListFilterTests(APITestCase):
         PropertyMatch.objects.filter(request=self.buy_many).first().delete()
         self.buy_many.refresh_from_db()
         self.assertEqual(self.buy_many.visible_matches, 4)
+
+
+class MatchesNeedPhotosTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(User.objects.create_user(username="f2", password="pw12345678", is_staff=True))
+        self.request_obj = PropertyRequest.objects.create(
+            customer=Customer.objects.create(name="C", phone="0590000999"),
+            purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
+        )
+        # Synced listings are saved first and get their photos a moment later.
+        self.listing = Property.objects.create(
+            title="t", external_id="n1", city="الرياض", purpose="للبيع", property_type="شقة",
+            district="الملقا", price_display="400,000",
+        )
+
+    def _listed(self):
+        self.request_obj.refresh_from_db()
+        return self.request_obj.visible_matches, self.client.get("/api/employee/matches/").data["count"]
+
+    def test_listing_without_photos_is_left_out(self):
+        self.assertTrue(PropertyMatch.objects.filter(request=self.request_obj).exists())
+        self.assertEqual(self._listed(), (0, 0))
+
+    def test_first_photo_brings_the_match_in_and_losing_the_last_takes_it_out(self):
+        first = self.listing.images.create(image="a.jpg")
+        self.assertEqual(self._listed(), (1, 1))
+        second = self.listing.images.create(image="b.jpg")
+        first.delete()
+        self.assertEqual(self._listed(), (1, 1))
+        second.delete()
+        self.assertEqual(self._listed(), (0, 0))
+
+    def test_match_someone_worked_on_stays_without_photos(self):
+        PropertyMatch.objects.filter(request=self.request_obj).update(is_handled=True)
+        refresh_latest_match([self.request_obj.pk])
+        self.assertEqual(self._listed(), (1, 1))
 
 
 class DistrictSplitTests(APITestCase):

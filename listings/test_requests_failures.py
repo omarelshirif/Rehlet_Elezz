@@ -7,7 +7,7 @@ from django.db import IntegrityError, OperationalError
 from django.test import SimpleTestCase, TestCase
 
 from listings.management.commands.sync_requests import Command
-from listings.models import SyncState
+from listings.models import SyncProgress
 from listings.sync_runner import error_kind
 
 
@@ -46,12 +46,12 @@ class RequestsFailureMessageTests(TestCase):
 
     def test_failed_requests_keep_the_checkpoint_so_they_are_tried_again(self):
         _run_with([ValueError("x")])
-        self.assertIsNone(SyncState.objects.get(task="requests").checkpoint)
+        self.assertIsNone(SyncProgress.objects.get(task="requests").checkpoint)
 
     def test_a_clean_run_moves_the_checkpoint(self):
         output = _run_with([])
         self.assertNotIn("فشل", output)
-        self.assertIsNotNone(SyncState.objects.get(task="requests").checkpoint)
+        self.assertIsNotNone(SyncProgress.objects.get(task="requests").checkpoint)
 
     def test_a_failed_run_also_reports_the_requests_that_failed_before_it(self):
         with self.assertRaisesMessage(CommandError, "فشل في جلب الطلبات من ديل أب | فشل 1 طلب (ValueError: 1)"):

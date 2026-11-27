@@ -39,7 +39,7 @@ export default function PropertyCard({
               className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-sm text-slate-400">
+            <div className="w-full h-full flex items-center justify-center text-sm text-slate-500">
               لا توجد صورة
             </div>
           )}

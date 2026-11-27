@@ -1,27 +1,34 @@
 import Link from "next/link";
 import Pagination from "@/components/Pagination";
 import { accountListFetch } from "@/lib/api-server";
-import type { MyInquiry, Paginated } from "@/lib/types";
+import type { FilterOption, MyInquiry, Paginated } from "@/lib/types";
+import ListFilters from "@/components/ListFilters";
+import { pickListFilters } from "@/lib/list-filters";
+
+const FILTERS = ["status", "date_from", "date_to"] as const;
+type InquiryOptions = { statuses: (FilterOption & { label: string })[] };
 
 export const dynamic = "force-dynamic";
 
 export default async function MyInquiriesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
-  const data = await accountListFetch<Paginated<MyInquiry>>(
-    `/me/inquiries/?page=${page}`,
+  const filters = pickListFilters(sp, FILTERS);
+  const data = await accountListFetch<Paginated<MyInquiry> & { filter_options?: InquiryOptions }>(
+    `/me/inquiries/?${new URLSearchParams({ ...filters, page: String(page) }).toString()}`,
     page,
     "/account/inquiries",
-    sp
+    filters
   );
+  const filtered = Object.keys(filters).length > 0;
 
-  if (data.results.length === 0) {
+  if (data.results.length === 0 && !filtered) {
     return (
-      <p className="text-center text-slate-400 font-medium py-16">
+      <p className="text-center text-slate-500 font-medium py-16">
         لا توجد استفسارات مرسلة من حسابك. يمكنك إرسال استفسار من صفحة أي عقار.
       </p>
     );
@@ -29,6 +36,15 @@ export default async function MyInquiriesPage({
 
   return (
     <>
+      {data.filter_options && (
+        <ListFilters
+          ariaLabel="تصنيفات استفساراتي"
+          menus={[{ name: "status", label: "الحالة", options: data.filter_options.statuses }]}
+          dateLabel="تاريخ الاستفسار"
+          values={filters}
+        />
+      )}
+      {data.results.length === 0 && <p className="text-center text-slate-500 font-medium py-16">لا توجد نتائج بهذه التصنيفات</p>}
       <div className="flex flex-col gap-4">
         {data.results.map((inquiry) => (
           <div key={inquiry.id} className="bg-white rounded-xl shadow-sm border border-line p-5">
@@ -41,7 +57,7 @@ export default async function MyInquiriesPage({
                   {inquiry.property_title}
                 </Link>
               ) : (
-                <span className="font-bold text-lg text-slate-400">
+                <span className="font-bold text-lg text-slate-500">
                   {inquiry.property_title} (انتهى الإعلان)
                 </span>
               )}
@@ -50,7 +66,7 @@ export default async function MyInquiriesPage({
               </span>
             </div>
             <p className="text-sm text-slate-600 font-normal whitespace-pre-line">{inquiry.message}</p>
-            <p className="text-xs text-slate-400 font-normal mt-2">
+            <p className="text-xs text-slate-500 font-normal mt-2">
               {new Date(inquiry.created_at).toLocaleDateString("ar-EG")}
             </p>
           </div>
@@ -63,7 +79,7 @@ export default async function MyInquiriesPage({
         count={data.count}
         totalPages={data.total_pages}
         pageSize={data.page_size}
-        searchParams={{}}
+        searchParams={filters}
       />
     </>
   );

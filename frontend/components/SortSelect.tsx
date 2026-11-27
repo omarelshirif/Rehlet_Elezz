@@ -48,7 +48,7 @@ export default function SortSelect({ options, sort, keep }: Props) {
             </option>
           ))}
         </select>
-        <span className="pointer-events-none absolute inset-y-0 end-3 flex items-center text-slate-400">
+        <span className="pointer-events-none absolute inset-y-0 end-3 flex items-center text-slate-500">
           {pending ? <Spinner className="text-navy" /> : <ChevronDown />}
         </span>
       </span>

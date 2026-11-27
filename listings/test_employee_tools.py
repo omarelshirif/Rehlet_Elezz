@@ -156,9 +156,9 @@ class SearchAndAssignmentTests(StaffTestCase):
 class PublicFilterTests(APITestCase):
     def setUp(self):
         cache.clear()
-        make_property("1", district="الملقا", property_type="شقة")
-        make_property("2", district="النرجس", property_type="فيلا")
-        make_property("3", district="العليا", property_type="دور", is_active=False)
+        make_property("1", district="الملقا", property_type="شقة", image_count=1)
+        make_property("2", district="النرجس", property_type="فيلا", image_count=1)
+        make_property("3", district="العليا", property_type="دور", is_active=False, image_count=1)
 
     def _count(self, query):
         return self.client.get(f"/api/properties/?source=customers&{query}").data["count"]
@@ -174,7 +174,7 @@ class PublicFilterTests(APITestCase):
         self.assertEqual(data["property_types"], sorted(["شقة", "فيلا"]))
 
     def test_options_have_no_duplicates(self):
-        make_property("4", district="الملقا", property_type="شقة")
+        make_property("4", district="الملقا", property_type="شقة", image_count=1)
         cache.clear()
         data = self.client.get("/api/properties/filters/?source=customers").data
         self.assertEqual(data["districts"].count("الملقا"), 1)
@@ -198,11 +198,20 @@ class ListPerformanceTests(APITestCase):
         self.assertTrue(resp.data["results"][0]["main_image"])
 
     def test_listings_with_photos_come_first(self):
-        without = make_property("1")
+        without = make_property("1", property_type="أرض سكنية")
         with_photo = make_property("2")
         PropertyImage.objects.create(property=with_photo, image="a.jpg")
         ids = [row["id"] for row in self.client.get("/api/properties/?source=customers").data["results"]]
         self.assertEqual(ids, [with_photo.id, without.id])
+
+    def test_a_listing_without_photos_is_not_on_the_site_unless_it_is_land(self):
+        make_property("1", property_type="شقة", district="الملقا")
+        land = make_property("2", property_type="أرض", district="النرجس")
+        cache.clear()
+        ids = [row["id"] for row in self.client.get("/api/properties/?source=customers").data["results"]]
+        self.assertEqual(ids, [land.id])
+        self.assertEqual(self.client.get("/api/properties/filters/?source=customers").data["districts"], ["النرجس"])
+
 
     def test_image_count_follows_adds_and_deletes(self):
         prop = make_property("1")
@@ -235,7 +244,8 @@ class ListPerformanceTests(APITestCase):
         with CaptureQueriesContext(connection) as queries:
             checked, _ = matcher.run_pending_matches()
         self.assertGreaterEqual(checked, 30)
-        self.assertLess(len(queries), 20)
+        # The same handful however many rows, including one per newness step.
+        self.assertLess(len(queries), 25)
 
 
 class ClosedRequestTests(APITestCase):
@@ -259,7 +269,7 @@ class ClosedRequestTests(APITestCase):
 
     def test_closed_request_stops_matching_and_hides_matches(self):
         request_obj = make_request("a" * 24)
-        make_property("1")
+        make_property("1", image_count=1)
         self.client.force_authenticate(User.objects.create_user(username="s21", password="pw12345678", is_staff=True))
         self.assertEqual(self.client.get("/api/employee/matches/").data["count"], 1)
         PropertyRequest.objects.filter(pk=request_obj.pk).update(is_active=False)
@@ -283,3 +293,55 @@ class ProductionImageUrlTests(APITestCase):
         prop.images.create(image="properties/images/a.jpg")
         row = self.client.get("/api/properties/?source=customers").data["results"][0]
         self.assertTrue(row["main_image"].startswith("https://example.com/media/"))
+
+
+class ListFilterTests(APITestCase):
+    """The same filters the smart matches list has, on the lists of listings and of requests."""
+
+    def setUp(self):
+        cache.clear()
+        self.client.force_authenticate(User.objects.create_user("filters", password="pw12345678", is_staff=True))
+        make_property("1", district="الملقا", property_type="شقة", purpose="للبيع", price_display="400,000", image_count=1)
+        make_property("2", district="النرجس", property_type="فيلا", purpose="للبيع", price_display="2,000,000", image_count=1)
+        make_property("3", district="النرجس", property_type="شقة", purpose="للإيجار", price_display="50,000", image_count=1)
+
+    def _titles(self, url):
+        return sorted(row["id"] for row in self.client.get(url).data["results"])
+
+    def test_listings_filter_by_several_values_and_by_price(self):
+        base = "/api/employee/properties/?type=customer"
+        ids = self._titles(base)
+        self.assertEqual(len(ids), 3)
+        self.assertEqual(len(self._titles(f"{base}&property_type=شقة,فيلا&purpose=للبيع")), 2)
+        self.assertEqual(len(self._titles(f"{base}&district=النرجس&min_price=100000")), 1)
+        self.assertEqual(len(self._titles(f"{base}&max_price=60000")), 1)
+
+    def test_listing_options_count_the_whole_tab_whatever_is_filtered(self):
+        data = self.client.get("/api/employee/properties/?type=customer&property_type=فيلا").data
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["filter_options"]["types"], [{"value": "شقة", "count": 2}, {"value": "فيلا", "count": 1}])
+        self.assertEqual(
+            data["filter_options"]["districts"], [{"value": "الملقا", "count": 1}, {"value": "النرجس", "count": 2}],
+        )
+        self.assertEqual([row["value"] for row in data["filter_options"]["purposes"]], ["للبيع", "للإيجار"])
+
+    def test_the_public_list_takes_the_same_filters(self):
+        self.client.force_authenticate(None)
+        data = self.client.get("/api/properties/?source=all&property_type=شقة,فيلا&purpose=للبيع").data
+        self.assertEqual(data["count"], 2)
+        options = self.client.get("/api/properties/filters/?source=all").data["filter_options"]
+        self.assertEqual(options["types"][0], {"value": "شقة", "count": 2})
+
+    def test_requests_filter_like_the_matches_list(self):
+        customer = Customer.objects.create(name="Buyer", phone="0500000041")
+        for kind, district in (("شقة", "الملقا"), ("فيلا", "النرجس - الملقا"), ("أرض", "العليا")):
+            PropertyRequest.objects.create(
+                customer=customer, purpose="للبيع", request_type="شراء", property_type=kind, city="الرياض", district=district,
+            )
+        data = self.client.get("/api/employee/requests/?district=الملقا").data
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(self.client.get("/api/employee/requests/?category=أرض").data["count"], 1)
+        self.assertEqual(
+            data["filter_options"]["districts"],
+            [{"value": "العليا", "count": 1}, {"value": "الملقا", "count": 2}, {"value": "النرجس", "count": 1}],
+        )

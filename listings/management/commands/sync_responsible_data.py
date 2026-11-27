@@ -8,6 +8,7 @@ from listings.phones import normalize_phone
 from django.core.management.base import BaseCommand
 from django.core.files.base import ContentFile
 from django.db.models import Count, Q
+from listings.customers import note_name
 from listings.models import Property, Customer, PropertyImage, PropertyRequest, PropertyMatch
 from asgiref.sync import sync_to_async
 from bs4 import BeautifulSoup
@@ -400,6 +401,8 @@ class Command(BaseCommand):
                                 if not created and not is_valid_name(customer.name) and is_valid_name(c_name):
                                     customer.name = c_name
                                     customer.save()
+                                elif not created and is_valid_name(c_name):
+                                    note_name(customer, c_name, 'listing')
                                 return customer
 
                             customer_obj = await sync_to_async(get_or_create_customer)(phone, name)

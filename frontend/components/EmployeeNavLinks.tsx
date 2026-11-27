@@ -5,8 +5,12 @@ import { usePathname } from "next/navigation";
 
 export interface EmployeeAlerts {
   new_matches: number;
+  new_owner_matches: number;
+  new_broker_matches: number;
   new_requests: number;
   new_properties: number;
+  new_owner_properties: number;
+  new_broker_properties: number;
   new_inquiries: number;
   new_customers: number;
   failed_syncs: number;
@@ -34,9 +38,29 @@ const LINKS: readonly NavLink[] = [
     badge: { count: "new_matches", title: "توافقات جديدة خلال آخر 24 ساعة" },
   },
   {
+    href: "/employee/owner-matches",
+    label: "توافقات الملاك",
+    badge: { count: "new_owner_matches", title: "توافقات جديدة مع عقارات الملاك خلال آخر 24 ساعة" },
+  },
+  {
+    href: "/employee/broker-matches",
+    label: "توافقات الوسطاء",
+    badge: { count: "new_broker_matches", title: "توافقات جديدة مع عقارات الوسطاء خلال آخر 24 ساعة" },
+  },
+  {
     href: "/employee/properties",
     label: "العقارات",
     badge: { count: "new_properties", title: "عقارات جديدة خلال آخر 24 ساعة" },
+  },
+  {
+    href: "/employee/owner-properties",
+    label: "عقارات الملاك",
+    badge: { count: "new_owner_properties", title: "عقارات ملاك جديدة خلال آخر 24 ساعة" },
+  },
+  {
+    href: "/employee/broker-properties",
+    label: "عقارات الوسطاء",
+    badge: { count: "new_broker_properties", title: "عقارات وسطاء جديدة خلال آخر 24 ساعة" },
   },
   {
     href: "/employee/inquiries",
@@ -48,6 +72,7 @@ const LINKS: readonly NavLink[] = [
     label: "العملاء",
     badge: { count: "new_customers", title: "عملاء جدد خلال آخر 24 ساعة" },
   },
+  { href: "/employee/valuation", label: "تقييم العقارات" },
   { href: "/employee/sync", label: "مزامنة البيانات" },
 ];
 

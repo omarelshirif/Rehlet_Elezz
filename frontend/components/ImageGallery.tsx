@@ -2,20 +2,25 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import type { PropertyImage } from "@/lib/types";
+import ImageLightbox from "@/components/ImageLightbox";
+import type { PropertyImage, PropertyVideo } from "@/lib/types";
 
 export default function ImageGallery({
   images,
+  videos,
   title,
 }: {
   images: PropertyImage[];
+  /** Shown in the full-screen view, after the photos. */
+  videos?: PropertyVideo[];
   title: string;
 }) {
   const [active, setActive] = useState(0);
+  const [open, setOpen] = useState(false);
 
   if (images.length === 0) {
     return (
-      <div className="w-full aspect-[16/10] rounded-xl bg-slate-200 flex items-center justify-center text-slate-400 font-medium">
+      <div className="w-full aspect-[16/10] rounded-xl bg-slate-200 flex items-center justify-center text-slate-500 font-medium">
         لا توجد صور لهذا العقار
       </div>
     );
@@ -23,7 +28,12 @@ export default function ImageGallery({
 
   return (
     <div>
-      <div className="relative w-full aspect-[16/10] rounded-xl overflow-hidden bg-slate-200">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="عرض الصورة كاملة"
+        className="relative block w-full aspect-[16/10] rounded-xl overflow-hidden bg-slate-200 cursor-zoom-in"
+      >
         <Image
           src={images[active].url}
           alt={title}
@@ -32,7 +42,9 @@ export default function ImageGallery({
           className="object-cover"
           priority
         />
-      </div>
+      </button>
+      {/* A new one each time it opens, so it starts at the photo that was clicked. */}
+      {open && <ImageLightbox images={images} videos={videos} title={title} startAt={active} onClose={() => setOpen(false)} />}
       {images.length > 1 && (
         <div className="flex gap-3 mt-3 overflow-x-auto pb-1">
           {images.map((img, idx) => (

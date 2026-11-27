@@ -8,10 +8,12 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 
 from listings.management.commands.sync_ads_aqar import Command
+from listings.models import SyncCity
 
 
 def _command():
     command = Command(stdout=StringIO(), stderr=StringIO())
+    command.city = SyncCity(name="الرياض", aqar_id=21)
     command._session_hdrs = {}
     command._target_city_id = 21
     command.deadline = float("inf")

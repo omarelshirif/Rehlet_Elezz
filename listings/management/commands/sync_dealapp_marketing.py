@@ -1,0 +1,309 @@
+"""Owners' and brokers' listings from DealApp's marketplace, in the cities chosen on the sync page.
+
+Owners' listings ("عقارات الملاك") are owners asking for their property to be marketed; brokers'
+listings ("عقارات الوسطاء") are brokers offering a share of the commission to whoever sells.
+Both are saved as properties, so the smart matching treats them like any other listing, and
+the match lists can show each kind on its own.
+
+Each hourly run reads only what's new. Once a day a run reads both lists to the end, and
+listings that left a list are taken out: an owner's listing ends, and a broker's goes back to
+being an ordinary ad, which the daily source check then confirms or ends. Each city keeps its
+own progress, and only a city's own listings are taken out after reading its lists.
+"""
+import random
+import re
+import time
+from collections import Counter
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+import httpx
+from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.management.base import BaseCommand, CommandError
+from django.db import OperationalError
+from django.utils import timezone
+
+from listings.listing_kind import kind_offered
+from listings.models import Property, PropertyImage, SyncProgress
+from listings.phones import normalize_phone
+from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
+from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
+from listings.sync_runner import OVERLAP, describe_item_errors, error_kind, parse_api_datetime
+
+from .sync_ads import get_random_headers, responsible_contact
+
+TASK = "marketing"
+API = "https://api.dealapp.sa/production/"
+FEEDS = (
+    # (listing kind, endpoint, extra parameters, where an employee finds it on DealApp)
+    (Property.OWNER, "marketing-requests", {}, "https://dealapp.sa/ar/tabs/marketplace/owners-properties"),
+    (Property.BROKER, "broker-marketing-requests", {"type": "NEW"}, None),
+)
+PAGE_SIZE = 10
+# DealApp refuses pages far down a list; this is well past either list in Riyadh, its largest.
+MAX_PAGES = 400
+FULL_SCAN_EVERY = timedelta(days=1)
+MAX_GONE_SHARE = 0.3
+LOCKED_TRIES = 4
+MIN_GONE_TO_DOUBT = 20
+PURPOSES = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
+RENT_PERIODS = {"DAILY": "daily", "MONTHLY": "monthly", "ANNUALLY": "annual"}
+
+
+class RateLimited(Exception):
+    """DealApp asked us to slow down twice in a row: stop and carry on next run."""
+
+
+def ad_link(kind, ad_id, list_page):
+    return list_page or f"https://dealapp.sa/ar/ad-details/{ad_id}"
+
+
+VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm", ".avi", ".3gp", ".mkv")
+
+
+def numbered_photos(ad):
+    """Every photo on the listing as (number, url), main one first. Videos are left out:
+    those marked as videos, and untyped ones whose file is a video. An untyped video keeps
+    its number so the photos after it keep the numbers they were saved under."""
+    media = ad.get("media") or {}
+    items = [media.get("main") or {}] + [item for item in media.get("extra") or [] if isinstance(item, dict)]
+    urls = [item["url"] for item in items if item.get("url") and item.get("type") in (None, "IMAGE")]
+    return [(number, url) for number, url in enumerate(urls, start=1)
+            if not urlsplit(url).path.lower().endswith(VIDEO_EXTENSIONS)]
+
+
+def photo_numbers(ad_id, names):
+    """Which of a listing's photos are already saved, by the number in their file name."""
+    pattern = re.compile(rf"mkt_{re.escape(ad_id)}_img_(\d+)")
+    return {int(found.group(1)) for found in map(pattern.search, names) if found}
+
+
+def has_ads_sync_photos(ad_id, names):
+    """A broker listing first synced as an ad already has every photo, saved by the ads sync."""
+    return any(f"ad_{ad_id}_img_" in name for name in names)
+
+
+def listing_fields(kind, item, list_page):
+    """What a property row stores for one entry of either list."""
+    ad = item.get("ad") or {}
+    price = ad.get("price") or 0
+    fields = {
+        "title": "",  # Property.save() builds it from type, purpose and district.
+        "property_type": kind_offered(ad.get("title"), (ad.get("propertyType") or {}).get("propertyType_ar", "")),
+        "price_display": f"{float(price):,.0f}" if price else "0",
+        "area": float(ad["area"]) if ad.get("area") else None,
+        "city": (ad.get("city") or {}).get("name_ar", ""),
+        "district": (ad.get("district") or {}).get("name_ar", ""),
+        "purpose": PURPOSES.get(ad.get("purpose", ""), "غير محدد"),
+        "rent_period": RENT_PERIODS.get(ad.get("rentType"), ""),
+        "description": ad.get("description") or "",
+        "link": ad_link(kind, ad.get("_id"), list_page),
+        "listing_kind": kind,
+        "is_active": True,
+        "source_ended_at": None,
+    }
+    listed = parse_api_datetime(item.get("createdAt"))
+    if listed:
+        fields["listed_at"] = listed
+    if kind == Property.BROKER:
+        rega = ad.get("regaRawData") or {}
+        advertiser = ad.get("advertiser") or {}
+        fields.update({
+            "commission_share": item.get("commissionSharePercentage"),
+            "license_number": ad.get("adLicenseNumber") or rega.get("adLicenseNumber") or None,
+            **({"advertiser_name": advertiser["name"][:255]} if advertiser.get("name") else {}),
+            **({"advertiser_phone": normalize_phone(advertiser["phone"])} if advertiser.get("phone") else {}),
+            **responsible_contact(rega),
+        })
+    # An owner's number is for DealApp subscribers only and isn't in the list: nothing to store.
+    return fields
+
+
+class Command(BaseCommand):
+    help = "سحب عقارات الملاك وعقارات الوسطاء من ديل أب في المدن المختارة"
+    # The city being pulled; handle() sets it for each chosen city in turn.
+    city = None
+    failure = None
+    token = ""
+
+    def add_arguments(self, parser):
+        parser.add_argument("--limit", type=int, default=None, help="أقصى عدد عقارات لكل قائمة (للتجربة)")
+
+    def handle(self, *args, **options):
+        self.token = get_key(DEALAPP_KEY)
+        if not self.token:
+            raise CommandError("مفتاح ديل أب غير محفوظ، أضفه من صفحة المزامنة")
+        self.limit = options.get("limit")
+        self.item_errors = Counter()
+        self.photo_failures = Counter()
+        cities = selected_cities(DEALAPP)
+        if not cities:
+            self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
+            return
+
+        totals = Counter()
+        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+            for city in cities:
+                self._sync_city(client, city, totals)
+                # A refused token or a rate limit won't clear for the next city either.
+                if self.failure:
+                    break
+
+        summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
+        if self.item_errors:
+            summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
+        if self.photo_failures:
+            summary += f" | صور لم تُحمّل: {sum(self.photo_failures.values())} ({describe_item_errors(self.photo_failures)})، تُكمَّل في المرة الجاية"
+        if self.failure:
+            raise CommandError(f"{self.failure} | {summary}")
+        self.stdout.write(self.style.SUCCESS(f"🎉 اكتملت مزامنة الملاك والوسطاء: {summary}"))
+
+    def _sync_city(self, client, city, totals):
+        """Both lists for one city. Its progress moves only when neither list failed."""
+        self.city = city
+        started = timezone.now()
+        progress = progress_for(TASK, city)
+        full_scan = self.limit is None and (
+            progress.last_full_scan_at is None or started - progress.last_full_scan_at >= FULL_SCAN_EVERY
+        )
+        cutoff = None if full_scan or progress.checkpoint is None else progress.checkpoint - OVERLAP
+        self.stdout.write(f"📍 {city.name}: " + ("🔁 قراءة القائمتين للآخر" if full_scan else "🆕 قراءة الجديد فقط"))
+
+        for kind, endpoint, extra, list_page in FEEDS:
+            seen, finished = self._read_feed(client, kind, endpoint, extra, list_page, cutoff, totals)
+            if full_scan and finished and seen:
+                self._retire_missing(kind, seen)
+        if self.failure or self.limit is not None:
+            return
+        updates = {"checkpoint": started}
+        if full_scan:
+            updates["last_full_scan_at"] = started
+        SyncProgress.objects.filter(pk=progress.pk).update(**updates)
+
+    # ──────────────────────────────────────────────────────────────
+
+    def _read_feed(self, client, kind, endpoint, extra, list_page, cutoff, totals):
+        """Reads one list page by page. Returns the ad ids it saw and whether it got to the end."""
+        label = "الملاك" if kind == Property.OWNER else "الوسطاء"
+        seen = set()
+        taken = 0
+        for page in range(1, MAX_PAGES + 1):
+            try:
+                data = self._get(client, endpoint, {
+                    "page": page, "limit": PAGE_SIZE, "city": self.city.dealapp_id, **extra,
+                })
+            except RateLimited:
+                self.failure = f"ديل أب طلب التمهل أثناء قائمة {label}، الباقي في التشغيل التالي"
+                return seen, False
+            except CommandError as error:
+                self.failure = str(error)
+                return seen, False
+            rows = data.get("data") or []
+            if not rows:
+                return seen, True
+            for item in rows:
+                ad = item.get("ad") or {}
+                ad_id = str(ad.get("_id") or "")
+                if not ad_id or not same_city((ad.get("city") or {}).get("name_ar"), self.city.name):
+                    continue
+                created = parse_api_datetime(item.get("createdAt"))
+                if cutoff is not None and created is not None and created < cutoff:
+                    self.stdout.write(f"✅ {label}: وصلنا لما سبق سحبه.")
+                    return seen, False
+                seen.add(ad_id)
+                try:
+                    created_row = self._save_retrying(client, kind, ad_id, item, list_page)
+                    totals["saved" if created_row else "updated"] += 1
+                except Exception as error:  # One bad entry mustn't stop the rest.
+                    self.stdout.write(self.style.ERROR(f"   ❌ {ad_id}: {error}"))
+                    self.item_errors[error_kind(error)] += 1
+                taken += 1
+                if self.limit is not None and taken >= self.limit:
+                    return seen, False
+            self.stdout.write(f"📄 {label}: صفحة {page} من {data.get('totalPages') or '?'}")
+            if not data.get("hasNextPage", True):
+                return seen, True
+            time.sleep(random.uniform(3.0, 6.0))
+        return seen, False
+
+    def _get(self, client, endpoint, params):
+        """One list page. A 429 waits as long as DealApp asks and tries once more."""
+        for attempt in range(2):
+            response = client.get(API + endpoint, params=params, headers=get_random_headers(self.token))
+            if response.status_code == 200:
+                return response.json()
+            if response.status_code == 401:
+                mark_refused(DEALAPP_KEY)
+                raise CommandError("توكن ديل أب انتهت صلاحيته أو غير صحيح، احفظ مفتاحًا جديدًا من صفحة المزامنة")
+            if response.status_code == 429 and attempt == 0:
+                try:
+                    wait = min(max(float(response.headers.get("retry-after", "")), 1.0), 120.0)
+                except ValueError:
+                    wait = random.uniform(30.0, 60.0)
+                self.stdout.write(self.style.WARNING(f"⏳ ديل أب طلب التمهل، انتظار {wait:.0f} ثانية"))
+                time.sleep(wait)
+                continue
+            if response.status_code == 429:
+                raise RateLimited()
+            raise CommandError(f"ديل أب رد بكود {response.status_code} على {endpoint}")
+        raise RateLimited()
+
+    def _save_retrying(self, client, kind, ad_id, item, list_page):
+        """The other syncs write at the same time, and SQLite lets one writer in at once."""
+        for attempt in range(1, LOCKED_TRIES + 1):
+            try:
+                return self._save(client, kind, ad_id, item, list_page)
+            except OperationalError as error:
+                if "locked" not in str(error) or attempt == LOCKED_TRIES:
+                    raise
+                time.sleep(attempt * 2)
+
+    def _save(self, client, kind, ad_id, item, list_page):
+        fields = listing_fields(kind, item, list_page)
+        prop, created = Property.objects.update_or_create(external_id=ad_id, defaults=fields)
+        if "images" not in prop.staff_edited_fields:
+            # Every photo on the listing; a later run fills in any that didn't download.
+            names = list(prop.images.values_list("image", flat=True))
+            saved = photo_numbers(ad_id, names)
+            missing = [(number, url) for number, url in numbered_photos(item.get("ad") or {}) if number not in saved]
+            if missing and not has_ads_sync_photos(ad_id, names):
+                self._download_photos(client, prop, ad_id, missing)
+        return created
+
+    def _download_photos(self, client, prop, ad_id, numbered_urls):
+        for number, url in numbered_urls:
+            try:
+                # Photos are on another host, so the token isn't sent with them.
+                response = client.get(url, headers={"user-agent": get_random_headers("")["user-agent"]}, timeout=15.0)
+                content_type = response.headers.get("content-type", "")
+                if response.status_code == 200 and content_type.startswith("image/"):
+                    PropertyImage.objects.create(
+                        property=prop, image=ContentFile(response.content, name=f"mkt_{ad_id}_img_{number}.jpg"),
+                    )
+                elif response.status_code == 200 and content_type.startswith("video/"):
+                    pass  # a video with no type and an unusual file name: not a photo, not a failure
+                else:
+                    self.photo_failures[f"HTTP {response.status_code}"] += 1
+                    if response.status_code == 429:
+                        time.sleep(random.uniform(20.0, 40.0))
+            except httpx.HTTPError as error:
+                self.photo_failures[type(error).__name__] += 1
+            time.sleep(random.uniform(0.2, 0.6))
+
+    def _retire_missing(self, kind, seen):
+        """After reading a city's whole list: whatever of that city isn't on it any more has left it."""
+        listed = Property.objects.filter(listing_kind=kind, is_active=True, city=self.city.name)
+        gone = listed.exclude(external_id__in=seen)
+        # A list that came back far shorter than usual is more likely a bad answer than a mass exit.
+        if gone.count() > max(MIN_GONE_TO_DOUBT, listed.count() * MAX_GONE_SHARE):
+            self.stdout.write(self.style.WARNING("⚠️ عدد كبير غير طبيعي اختفى من القائمة، تم التجاهل هذه المرة."))
+            return
+        now = timezone.now()
+        if kind == Property.OWNER:
+            count = gone.update(is_active=False, source_ended_at=now, matched_at=None)
+            self.stdout.write(f"🔚 الملاك: انتهى {count}")
+        else:
+            # Some are public ads too: the daily source check confirms or ends them.
+            count = gone.update(listing_kind=Property.AD, source_checked_at=None, matched_at=None)
+            self.stdout.write(f"↩️ الوسطاء: رجع {count} لإعلانات عادية")

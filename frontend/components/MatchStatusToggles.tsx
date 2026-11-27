@@ -13,9 +13,18 @@ interface Props {
   matchId: number;
   isHandled: boolean;
   isSentToCustomer: boolean;
+  sentAt?: string | null;
+  sentByName?: string | null;
 }
 
-export default function MatchStatusToggles({ matchId, isHandled, isSentToCustomer }: Props) {
+const SENT_TIME = new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
+  day: "numeric",
+  month: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export default function MatchStatusToggles({ matchId, isHandled, isSentToCustomer, sentAt, sentByName }: Props) {
   const [values, setValues] = useState<Record<ToggleField, boolean>>({
     is_handled: isHandled,
     is_sent_to_customer: isSentToCustomer,
@@ -63,6 +72,12 @@ export default function MatchStatusToggles({ matchId, isHandled, isSentToCustome
           </button>
         ))}
       </div>
+      {values.is_sent_to_customer && sentAt && (
+        <p className="text-xs font-normal text-slate-500">
+          {SENT_TIME.format(new Date(sentAt))}
+          {sentByName ? ` · ${sentByName}` : ""}
+        </p>
+      )}
       {failed && <p className="text-red-600 text-xs font-medium">تعذر الحفظ، حاول مرة أخرى</p>}
     </div>
   );

@@ -1,7 +1,37 @@
 """One format for phone numbers, so a customer isn't duplicated by how a number is typed."""
 import re
+from datetime import timedelta
+
+from django.conf import settings
+from django.utils import timezone
 
 SAUDI_COUNTRY_CODE = "966"
+UNDER_REVIEW = "error.user.underReview"
+
+
+def pulled_today():
+    """The customers whose number DealApp handed over in the last 24 hours."""
+    from listings.models import Customer  # the models import this module
+
+    # Haraj's numbers are counted against Haraj's own limit (see haraj_phones).
+    return Customer.objects.filter(phone_pulled_at__gte=timezone.now() - timedelta(hours=24)).exclude(
+        external_id__startswith="haraj-"
+    )
+
+
+def pulls_left(pulled):
+    """How many more numbers may be asked for automatically, given how many were in the last 24 hours.
+    DealApp put the account under review after about a hundred asks in a row."""
+    return max(0, settings.DEALAPP_PHONE_DAILY_LIMIT - pulled)
+
+
+def is_under_review(response):
+    """Whether DealApp refused because the account is under review, which only its support lifts."""
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(error, dict) and error.get("code") == UNDER_REVIEW
 VALID_PHONE = re.compile(r"\+\d{9,15}")
 
 

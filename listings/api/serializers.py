@@ -4,20 +4,27 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Count, Q
 from django.utils import translation
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
+from listings.customers import PLACEHOLDER_NAMES, customer_for_phone
+from listings.market_prices import district_market_for, market_for
 from listings.matcher import describe_match, rent_period_of
 from listings.phones import normalize_phone
 from listings.models import (
+    REQUEST_TYPE_BY_PURPOSE,
     Customer,
+    CustomerName,
     Inquiry,
     Property,
     PropertyImage,
     PropertyMatch,
     PropertyRequest,
+    PropertyVideo,
 )
+from listings.videos import MAX_VIDEOS_PER_PROPERTY, video_problem
 
 # 9+ digits, allowing spaces or hyphens between them. Prices don't trigger this
 # because they're shorter and written with commas.
@@ -34,7 +41,7 @@ class CustomerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Customer
-        fields = ['id', 'external_id', 'name', 'phone', 'email', 'customer_type', 'requests_count']
+        fields = ['id', 'external_id', 'name', 'phone', 'email', 'customer_type', 'identity', 'requests_count']
 
 
 class PropertyImageSerializer(serializers.ModelSerializer):
@@ -45,14 +52,43 @@ class PropertyImageSerializer(serializers.ModelSerializer):
         fields = ['id', 'url']
 
     def get_url(self, obj):
-        request = self.context.get('request')
-        url = obj.get_url()
-        if url and url.startswith('/'):
-            if settings.PUBLIC_MEDIA_ORIGIN:
-                return settings.PUBLIC_MEDIA_ORIGIN + url
-            if request is not None:
-                return request.build_absolute_uri(url)
-        return url
+        return media_url(obj.get_url(), self.context.get('request'))
+
+
+def media_url(url, request=None):
+    """A stored file's address as the browser reaches it."""
+    if url and url.startswith('/'):
+        if settings.PUBLIC_MEDIA_ORIGIN:
+            return settings.PUBLIC_MEDIA_ORIGIN + url
+        if request is not None:
+            return request.build_absolute_uri(url)
+    return url
+
+
+class PropertyVideoSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PropertyVideo
+        fields = ['id', 'url']
+
+    def get_url(self, obj):
+        return media_url(obj.video.url if obj.video else '', self.context.get('request'))
+
+
+class PropertyVideosUploadSerializer(serializers.Serializer):
+    videos = serializers.ListField(child=serializers.FileField(), allow_empty=False)
+
+    def validate_videos(self, videos):
+        if self.context['property'].videos.count() + len(videos) > MAX_VIDEOS_PER_PROPERTY:
+            raise serializers.ValidationError(f'الحد الأقصى {MAX_VIDEOS_PER_PROPERTY} فيديوهات للعقار الواحد.')
+        for video in videos:
+            head = video.read(16)
+            video.seek(0)
+            problem = video_problem(video.name, video.size, head)
+            if problem:
+                raise serializers.ValidationError(problem)
+        return videos
 
 
 class PropertySerializer(serializers.ModelSerializer):
@@ -67,7 +103,7 @@ class PropertySerializer(serializers.ModelSerializer):
             'id', 'title', 'property_type', 'property_category', 'purpose',
             'price_display', 'area', 'city', 'district', 'region',
             'rooms', 'bathrooms', 'is_agency_property', 'created_at', 'listed_at', 'main_image', 'is_active',
-            'price_period',
+            'price_period', 'listing_kind', 'commission_share',
         ]
 
     def get_price_period(self, obj):
@@ -83,6 +119,7 @@ class PropertySerializer(serializers.ModelSerializer):
 
 class PropertyDetailSerializer(serializers.ModelSerializer):
     images = PropertyImageSerializer(many=True, read_only=True)
+    videos = PropertyVideoSerializer(many=True, read_only=True)
     owner = CustomerSerializer(read_only=True)
     price_period = serializers.SerializerMethodField()
     manager_name = serializers.SerializerMethodField()
@@ -97,8 +134,9 @@ class PropertyDetailSerializer(serializers.ModelSerializer):
             'purpose', 'license_number', 'plan_number',
             'owner', 'agent_name', 'agent_phone',
             'age', 'street_width', 'facade', 'region', 'advertiser_type', 'status',
-            'advertiser_name', 'advertiser_phone', 'link', 'created_at', 'listed_at', 'images',
+            'advertiser_name', 'advertiser_phone', 'link', 'created_at', 'listed_at', 'images', 'videos',
             'is_active', 'source_ended_at', 'price_period', 'manager', 'manager_name', 'staff_edited_fields',
+            'listing_kind', 'commission_share',
         ]
 
     def get_price_period(self, obj):
@@ -124,11 +162,29 @@ def hide_phone_numbers(text):
     return PHONE_LIKE.sub(HIDDEN_PHONE, text) if text else text
 
 
+class EmployeePropertyDetailSerializer(PropertyDetailSerializer):
+    """A listing as its employee page shows it, with its price against the district's deals
+    and what was read about the district's market."""
+
+    market = serializers.SerializerMethodField()
+    district_market = serializers.SerializerMethodField()
+
+    class Meta(PropertyDetailSerializer.Meta):
+        fields = [*PropertyDetailSerializer.Meta.fields, 'market', 'district_market']
+
+    def get_market(self, obj):
+        return market_for(obj)
+
+    def get_district_market(self, obj):
+        return district_market_for(obj)
+
+
 class PublicPropertyDetailSerializer(serializers.ModelSerializer):
     """What anonymous visitors may see. This is a whitelist on purpose: owner and
     advertiser details, commission and the source link stay employee-only."""
 
     images = PropertyImageSerializer(many=True, read_only=True)
+    videos = PropertyVideoSerializer(many=True, read_only=True)
     description = serializers.SerializerMethodField()
     features = serializers.SerializerMethodField()
     contact_name = serializers.SerializerMethodField()
@@ -144,7 +200,7 @@ class PublicPropertyDetailSerializer(serializers.ModelSerializer):
             'rooms', 'bathrooms', 'livings', 'floor', 'features',
             'purpose', 'license_number', 'plan_number',
             'age', 'street_width', 'facade', 'region', 'status',
-            'created_at', 'listed_at', 'images', 'contact_name', 'contact_phone', 'price_period',
+            'created_at', 'listed_at', 'images', 'videos', 'contact_name', 'contact_phone', 'price_period',
         ]
 
     def get_price_period(self, obj):
@@ -187,7 +243,7 @@ class PublicInquiryCreateSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         name = validated_data.pop('customer_name')
         phone = validated_data.pop('customer_phone')
-        customer, _ = Customer.objects.get_or_create(phone=phone, defaults={'name': name})
+        customer = customer_for_phone(phone, name, 'site')
         return Inquiry.objects.create(customer=customer, **validated_data)
 
 
@@ -201,10 +257,10 @@ class EmployeeInquirySerializer(serializers.ModelSerializer):
     class Meta:
         model = Inquiry
         fields = [
-            'id', 'customer_name', 'customer_phone', 'property', 'property_title',
+            'id', 'customer', 'customer_name', 'customer_phone', 'property', 'property_title',
             'message', 'status', 'created_at',
         ]
-        read_only_fields = ['property', 'message', 'created_at']
+        read_only_fields = ['customer', 'property', 'message', 'created_at']
 
 
 class PropertyRequestSerializer(serializers.ModelSerializer):
@@ -221,6 +277,7 @@ class PropertyRequestSerializer(serializers.ModelSerializer):
             'property_category', 'purpose', 'area', 'region', 'city', 'district',
             'is_agency_request', 'price_display', 'min_price', 'max_price',
             'created_at', 'requested_at', 'is_serious', 'link', 'assigned_to', 'assigned_to_name', 'is_active',
+            'staff_notes', 'customer_note', 'min_rooms', 'min_bathrooms', 'min_livings', 'prefers_new',
         ]
 
 
@@ -247,7 +304,7 @@ class PropertyRequestCreateSerializer(_ValidatedPhoneMixin, serializers.ModelSer
     def create(self, validated_data):
         name = validated_data.pop('customer_name')
         phone = validated_data.pop('customer_phone')
-        customer, _ = Customer.objects.get_or_create(phone=phone, defaults={'name': name})
+        customer = customer_for_phone(phone, name, 'site')
         validated_data['customer'] = customer
         validated_data['is_agency_request'] = True
         # Matching compares purpose, and the public form only sends request_type.
@@ -272,7 +329,7 @@ class EmployeePropertyRequestCreateSerializer(_ValidatedPhoneMixin, serializers.
     def create(self, validated_data):
         name = validated_data['customer_name']
         phone = validated_data['customer_phone']
-        customer, _ = Customer.objects.get_or_create(phone=phone, defaults={'name': name})
+        customer = customer_for_phone(phone, name, 'staff')
 
         purpose_raw = validated_data.get('purpose', '')
         if 'بيع' in purpose_raw:
@@ -369,20 +426,35 @@ class PropertyMatchSerializer(serializers.ModelSerializer):
     request = PropertyRequestSerializer(read_only=True)
     whatsapp_link = serializers.SerializerMethodField()
     property_images = serializers.SerializerMethodField()
+    property_videos = serializers.SerializerMethodField()
     price_fit = serializers.SerializerMethodField()
     area_fit = serializers.SerializerMethodField()
+    sent_by_name = serializers.SerializerMethodField()
+    # The asking price against the district's real deals; employees only (see market_prices.py).
+    market = serializers.SerializerMethodField()
 
     class Meta:
         model = PropertyMatch
         fields = [
             'id', 'request', 'property', 'match_score', 'price_fit', 'area_fit',
-            'is_sent_to_customer', 'is_handled', 'created_at', 'whatsapp_link', 'property_images',
+            'is_sent_to_customer', 'sent_at', 'sent_by_name',
+            'is_handled', 'created_at', 'whatsapp_link', 'property_images', 'property_videos', 'market',
         ]
+
+    def get_market(self, obj):
+        return market_for(obj.property)
+
+    def get_sent_by_name(self, obj):
+        return staff_display_name(obj.sent_by)
 
     def get_property_images(self, obj):
         # all(), so it uses the images the view already loaded.
         images = sorted(obj.property.images.all(), key=lambda image: image.pk)
         return PropertyImageSerializer(images, many=True, context=self.context).data
+
+    def get_property_videos(self, obj):
+        videos = sorted(obj.property.videos.all(), key=lambda video: video.pk)
+        return PropertyVideoSerializer(videos, many=True, context=self.context).data
 
     def get_price_fit(self, obj):
         return describe_match(obj.request, obj.property)[0]
@@ -395,6 +467,22 @@ class PropertyMatchSerializer(serializers.ModelSerializer):
             return obj.generate_whatsapp_link()
         except Exception:
             return None
+
+
+class PropertyRequestMatchSerializer(PropertyMatchSerializer):
+    """One request that fits a listing, for the listing's own page: the request and how to reach
+    the customer, without the listing repeated on every row."""
+
+    property = None
+    property_images = None
+    property_videos = None
+    market = None
+
+    class Meta(PropertyMatchSerializer.Meta):
+        fields = [
+            'id', 'request', 'match_score', 'price_fit', 'area_fit',
+            'is_sent_to_customer', 'sent_at', 'sent_by_name', 'is_handled', 'created_at', 'whatsapp_link',
+        ]
 
 
 def _staff_field():
@@ -442,14 +530,40 @@ class EmployeeRequestUpdateSerializer(serializers.ModelSerializer):
         model = PropertyRequest
         fields = [
             'purpose', 'property_type', 'property_category', 'region', 'city', 'district',
-            'area', 'min_price', 'max_price', 'assigned_to',
+            'area', 'min_price', 'max_price', 'assigned_to', 'staff_notes',
+            'min_rooms', 'min_bathrooms', 'min_livings',
         ]
         extra_kwargs = {
             'purpose': {'required': False}, 'property_type': {'required': False},
             'property_category': {'required': False, 'allow_blank': True},
             'region': {'required': False, 'allow_blank': True},
             'city': {'required': False}, 'district': {'required': False},
+            'staff_notes': {'required': False, 'allow_blank': True},
         }
+
+    # Who handles a request and what staff noted about it are never set by a source.
+    NOT_FROM_SOURCE = {'assigned_to', 'staff_notes'}
+
+    def update(self, instance, validated_data):
+        changed = {
+            field for field, value in validated_data.items()
+            if getattr(instance, field) != value and field not in self.NOT_FROM_SOURCE
+        }
+        if instance.external_id and changed:
+            instance.staff_edited_fields = sorted({*instance.staff_edited_fields, *changed})
+        # A title the sync wrote from the type and purpose follows them when they're corrected,
+        # and so does "شراء / إيجار", which the lists show and filter by.
+        old_title = f"مطلوب {instance.property_type} {instance.purpose}".strip()
+        if 'purpose' in changed:
+            validated_data['request_type'] = REQUEST_TYPE_BY_PURPOSE.get(
+                validated_data['purpose'], instance.request_type,
+            )
+        updated = super().update(instance, validated_data)
+        new_title = f"مطلوب {updated.property_type} {updated.purpose}".strip()
+        if updated.title == old_title and new_title != old_title:
+            updated.title = new_title
+            updated.save()
+        return updated
 
 
 class EmployeeCustomerUpdateSerializer(serializers.ModelSerializer):
@@ -465,9 +579,125 @@ class EmployeeCustomerUpdateSerializer(serializers.ModelSerializer):
         if not value:
             return None
         phone = validated_phone(value)
-        if Customer.objects.filter(phone=phone).exclude(pk=self.instance.pk).exists():
-            raise serializers.ValidationError('هذا الرقم مسجل لعميل آخر.')
+        other = Customer.objects.filter(phone=phone).exclude(pk=self.instance.pk).first()
+        if other:
+            raise serializers.ValidationError(f'هذا الرقم مسجل لعميل آخر: {other.name}.')
         return phone
+
+    def update(self, instance, validated_data):
+        old_name = instance.name
+        customer = super().update(instance, validated_data)
+        if customer.name != old_name:
+            # The name it had stays on the customer's page; the new one is no longer "another" name.
+            customer.names.filter(name=customer.name).delete()
+            if old_name.strip() not in PLACEHOLDER_NAMES:
+                CustomerName.objects.get_or_create(customer=customer, name=old_name, defaults={'source': 'renamed'})
+        return customer
+
+
+class CustomerNameSerializer(serializers.ModelSerializer):
+    source_label = serializers.CharField(source='get_source_display', read_only=True)
+
+    class Meta:
+        model = CustomerName
+        fields = ['id', 'name', 'source', 'source_label', 'first_seen_at', 'last_seen_at']
+
+
+class CustomerRequestSerializer(serializers.ModelSerializer):
+    """One of the customer's requests on their page, with how far the work on it went."""
+
+    assigned_to_name = serializers.SerializerMethodField()
+    sent_matches = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = PropertyRequest
+        fields = [
+            'id', 'title', 'request_type', 'property_type', 'property_category', 'purpose', 'area',
+            'city', 'district', 'price_display', 'created_at', 'requested_at', 'is_serious', 'link',
+            'is_agency_request', 'is_active', 'hidden_by_staff', 'source_ended_at',
+            'assigned_to_name', 'staff_notes', 'visible_matches', 'sent_matches',
+        ]
+
+    def get_assigned_to_name(self, obj):
+        return staff_display_name(obj.assigned_to)
+
+
+class CustomerSentMatchSerializer(serializers.ModelSerializer):
+    """A listing that was sent to the customer, and for which of their requests."""
+
+    property_title = serializers.CharField(source='property.title', read_only=True)
+    property_price = serializers.CharField(source='property.price_display', read_only=True)
+    property_district = serializers.CharField(source='property.district', read_only=True)
+    sent_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PropertyMatch
+        fields = [
+            'id', 'request', 'property', 'property_title', 'property_price', 'property_district',
+            'match_score', 'sent_at', 'sent_by_name', 'is_handled',
+        ]
+
+    def get_sent_by_name(self, obj):
+        return staff_display_name(obj.sent_by)
+
+
+class CustomerFileSerializer(serializers.ModelSerializer):
+    """Everything on file about one customer, for their own page."""
+
+    customer_type_label = serializers.CharField(source='get_customer_type_display', read_only=True)
+    other_names = CustomerNameSerializer(source='names', many=True, read_only=True)
+
+    class Meta:
+        model = Customer
+        fields = [
+            'id', 'external_id', 'name', 'phone', 'email', 'customer_type', 'customer_type_label', 'identity',
+            'created_at', 'phone_pulled_at', 'other_names',
+        ]
+
+    def to_representation(self, customer):
+        data = super().to_representation(customer)
+        sent_count = Count('matches', filter=Q(matches__is_sent_to_customer=True))
+        requests = list(
+            customer.requests.select_related('assigned_to').annotate(sent_matches=sent_count)
+            .order_by('-is_active', '-id')
+        )
+        offered = list(customer.properties.prefetch_related('images').order_by('-id'))
+        purchased = list(customer.purchased_properties.prefetch_related('images').order_by('-id'))
+        inquiries = list(customer.inquiries.select_related('customer', 'property').order_by('-created_at'))
+        sent = list(
+            PropertyMatch.objects.filter(request__customer=customer, is_sent_to_customer=True)
+            .select_related('property', 'sent_by').order_by('-sent_at', '-id')
+        )
+
+        staff = {staff_display_name(item.assigned_to) for item in requests}
+        staff |= {staff_display_name(match.sent_by) for match in sent}
+        # The newest thing that happened with the customer, whichever kind it was.
+        moments = [customer.created_at, customer.phone_pulled_at]
+        moments += [item.requested_at or item.created_at for item in requests]
+        moments += [item.listed_at or item.created_at for item in offered]
+        moments += [item.created_at for item in inquiries]
+        moments += [match.sent_at for match in sent]
+        last_activity = max((moment for moment in moments if moment), default=None)
+
+        data.update({
+            'requests': CustomerRequestSerializer(requests, many=True).data,
+            'offered_properties': PropertySerializer(offered, many=True, context=self.context).data,
+            'purchased_properties': PropertySerializer(purchased, many=True, context=self.context).data,
+            'inquiries': EmployeeInquirySerializer(inquiries, many=True).data,
+            'sent_matches': CustomerSentMatchSerializer(sent, many=True).data,
+            'staff_names': sorted(name for name in staff if name),
+            'last_activity_at': serializers.DateTimeField().to_representation(last_activity) if last_activity else None,
+            'counts': {
+                'requests': len(requests),
+                'active_requests': sum(1 for item in requests if item.is_active),
+                'offered_properties': len(offered),
+                'purchased_properties': len(purchased),
+                'inquiries': len(inquiries),
+                'sent_matches': len(sent),
+                'open_matches': sum(item.visible_matches for item in requests if item.is_active),
+            },
+        })
+        return data
 
 
 class PropertyMatchStatusSerializer(serializers.ModelSerializer):
@@ -493,9 +723,15 @@ class SmartMatchRequestSerializer(PropertyRequestSerializer):
     total_matches = serializers.IntegerField(read_only=True)
     pending_matches = serializers.IntegerField(read_only=True)
     new_matches = serializers.IntegerField(read_only=True)
+    sent_matches = serializers.IntegerField(read_only=True)
+    our_matches = serializers.IntegerField(read_only=True)
+    customer_requests = serializers.IntegerField(read_only=True)
 
     class Meta(PropertyRequestSerializer.Meta):
-        fields = PropertyRequestSerializer.Meta.fields + ['total_matches', 'pending_matches', 'new_matches', 'best_match_score']
+        fields = PropertyRequestSerializer.Meta.fields + [
+            'total_matches', 'pending_matches', 'new_matches', 'best_match_score', 'sent_matches', 'our_matches',
+            'customer_requests',
+        ]
 
 
 class RegisterSerializer(serializers.ModelSerializer):

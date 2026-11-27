@@ -128,7 +128,7 @@ export default function Pagination({
             <ol className="hidden sm:flex items-center gap-1.5">
               {pageWindow(page, totalPages).map((item, index) =>
                 item === "gap" ? (
-                  <li key={`gap-${index}`} aria-hidden className="w-6 text-center text-slate-400 select-none">
+                  <li key={`gap-${index}`} aria-hidden className="w-6 text-center text-slate-500 select-none">
                     …
                   </li>
                 ) : (

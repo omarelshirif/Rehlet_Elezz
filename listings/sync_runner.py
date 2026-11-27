@@ -15,10 +15,19 @@ TASK_COMMANDS = {
     "ads": "sync_ads",
     "requests": "sync_requests",
     "aqar": "sync_ads_aqar",
+    "marketing": "sync_dealapp_marketing",
+    "haraj": "sync_haraj",
+    "wasalt": "sync_wasalt",
+    "propertyfinder": "sync_propertyfinder",
 }
 
 # These run in the background only, so they have no button in the panel.
-ALL_COMMANDS = {**TASK_COMMANDS, "check_listings": "check_listings", "backup_data": "backup_data"}
+ALL_COMMANDS = {
+    **TASK_COMMANDS, "check_listings": "check_listings", "backup_data": "backup_data",
+    "haraj_phones": "pull_haraj_phones",
+    # Called every hour, pulls about once a month (see the command).
+    "indicator_prices": "sync_indicator_prices",
+}
 
 LOOKBACK = timedelta(days=30)
 # Re-read a little before the last checkpoint so nothing published mid-run is missed.

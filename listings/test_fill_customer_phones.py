@@ -1,0 +1,119 @@
+from io import StringIO
+from unittest import mock
+
+import httpx
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+from django.utils import timezone
+
+from listings.management.commands import fill_customer_phones
+from listings.management.commands.fill_customer_phones import customers_to_fill
+from listings.models import Customer, PropertyRequest
+
+
+def make_request(number, customer=None, **fields):
+    customer = customer or Customer.objects.create(name="عميل", external_id=f"{number + 100:024x}")
+    return PropertyRequest.objects.create(
+        customer=customer, external_id=f"{number:024x}", purpose="للبيع", property_type="شقة",
+        property_category="شقق وغرف", city="الرياض", district="الملقا", **fields,
+    )
+
+
+def reply(status, data=None, error=None):
+    response = mock.Mock(status_code=status)
+    response.json.return_value = {"error": error} if error else {"data": data}
+    return response
+
+
+PAGE = reply(200, {"status": "ACTIVE", "notificationMethods": ["CHAT", "WHATSAPP"]})
+
+
+class CustomersToFillTests(TestCase):
+    def test_one_active_request_per_customer_without_a_number(self):
+        first = make_request(1)
+        make_request(2, customer=first.customer)
+        make_request(3, customer=Customer.objects.create(name="له رقم", phone="0500000003"))
+        make_request(4, is_active=False)
+        make_request(5).__class__.objects.filter(external_id=f"{5:024x}").update(external_id="aqar-5")
+        self.assertEqual(customers_to_fill(), [(first.customer_id, f"{2:024x}")])
+
+
+class FillCustomerPhonesTests(TestCase):
+    def _run(self, replies):
+        self.request = mock.Mock(side_effect=replies)
+        out = StringIO()
+        with mock.patch.object(httpx.Client, "request", self.request), \
+                mock.patch.object(fill_customer_phones.time, "sleep"), self.settings(DEALAPP_TOKEN="t", DEALAPP_PULL_PHONES=True):
+            try:
+                call_command("fill_customer_phones", stdout=out)
+            except CommandError as error:
+                return out.getvalue() + str(error)
+        return out.getvalue()
+
+    def test_the_number_is_asked_for_and_saved(self):
+        request = make_request(1)
+        output = self._run([PAGE, reply(200, {"phone": "0562354842"})])
+        self.assertEqual(Customer.objects.get(pk=request.customer_id).phone, "+966562354842")
+        (method, url), kwargs = self.request.call_args
+        self.assertEqual((method, url), ("PATCH", f"https://api.dealapp.sa/production/request/{1:024x}/communication-interaction"))
+        self.assertEqual(kwargs["json"]["type"], "WHATSAPP")
+        self.assertIn("تم سحبه: 1", output)
+
+    def test_closed_and_chat_only_requests_are_not_contacted(self):
+        make_request(1), make_request(2), make_request(3)
+        output = self._run([
+            reply(200, {"status": "CLOSED_EXPIRED", "notificationMethods": ["CALL_PHONE"]}),
+            reply(200, {"status": "ACTIVE", "notificationMethods": ["CHAT"]}),
+            reply(410),
+        ])
+        self.assertEqual([call.args[0] for call in self.request.call_args_list], ["GET"] * 3)
+        self.assertIn("طلب مغلق: 2", output)
+        self.assertIn("شات فقط: 1", output)
+
+    def test_a_number_on_another_dealapp_customer_is_left_alone(self):
+        request = make_request(1)
+        Customer.objects.create(name="آخر", phone="0562354842", external_id="another-account")
+        self.assertIn("الرقم لعميل آخر: 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
+        self.assertIsNone(Customer.objects.get(pk=request.customer_id).phone)
+
+    def test_a_number_already_on_file_joins_the_request_to_that_customer(self):
+        request = make_request(1)
+        ours = Customer.objects.create(name="آخر", phone="0562354842")
+        self.assertIn("تم سحبه: 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
+        request.refresh_from_db()
+        self.assertEqual(request.customer_id, ours.pk)
+
+    def test_repeated_refusals_end_the_run(self):
+        for number in range(1, 6):
+            make_request(number)
+        output = self._run([PAGE, reply(400), PAGE, reply(200, {"phone": "0"}), PAGE, httpx.ConnectError("x")])
+        self.assertIn("3 مرات ورا بعض", output)
+        self.assertEqual(self.request.call_count, 6)
+
+    def test_a_rate_limit_waits_then_carries_on_and_repeated_ones_stop(self):
+        request = make_request(1)
+        self._run([reply(429), PAGE, reply(429), reply(200, {"phone": "0562354842"})])
+        self.assertEqual(Customer.objects.get(pk=request.customer_id).phone, "+966562354842")
+        make_request(2)
+        self.assertIn("بيطلب نهدّي", self._run([reply(429)] * 3))
+
+    def test_the_daily_limit_counts_what_was_already_pulled(self):
+        Customer.objects.create(name="اليوم", phone="0500000002", phone_pulled_at=timezone.now())
+        for number in range(1, 4):
+            make_request(number)
+        with self.settings(DEALAPP_PHONE_DAILY_LIMIT=2):
+            output = self._run([PAGE, reply(200, {"phone": "0562354842"})])
+        self.assertEqual(self.request.call_count, 2)
+        self.assertIn("عملاء بدون رقم: 3 | المتاح الآن: 1", output)
+        self.assertIsNotNone(Customer.objects.get(phone="+966562354842").phone_pulled_at)
+
+    def test_an_account_under_review_ends_the_run(self):
+        make_request(1), make_request(2)
+        output = self._run([PAGE, reply(400, None, error={"code": "error.user.underReview"})])
+        self.assertIn("تحت المراجعة", output)
+        self.assertEqual(self.request.call_count, 2)
+
+    def test_a_refused_token_ends_the_run(self):
+        make_request(1)
+        self.assertIn("رفض التوكن", self._run([reply(403)]))

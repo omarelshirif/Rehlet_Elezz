@@ -6,8 +6,12 @@ import { apiServerFetch, getStoredUsername } from "@/lib/api-server";
 
 const NO_ALERTS: EmployeeAlerts = {
   new_matches: 0,
+  new_owner_matches: 0,
+  new_broker_matches: 0,
   new_requests: 0,
   new_properties: 0,
+  new_owner_properties: 0,
+  new_broker_properties: 0,
   new_inquiries: 0,
   new_customers: 0,
   failed_syncs: 0,

@@ -68,7 +68,7 @@ export default function ChangePasswordPage() {
           onChange={(e) => setNext(e.target.value)}
           className={FIELD_CLASS}
         />
-        <p className="text-xs text-slate-400 font-normal mt-1">8 أحرف على الأقل</p>
+        <p className="text-xs text-slate-500 font-normal mt-1">8 أحرف على الأقل</p>
       </div>
       {error && <p className="text-sm font-medium text-red-600">{error}</p>}
       <button

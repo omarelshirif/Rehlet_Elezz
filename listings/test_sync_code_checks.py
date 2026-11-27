@@ -91,3 +91,51 @@ class DetailRateLimitTests(SimpleTestCase):
         resp, sleep = self._fetch(handler)
         self.assertEqual((resp.status_code, len(calls)), (404, 1))
         sleep.assert_not_awaited()
+
+    def test_a_server_error_gets_one_more_try(self):
+        answers = [httpx.Response(500), httpx.Response(200, json={})]
+        resp, sleep = self._fetch(lambda request: answers.pop(0))
+        self.assertEqual(resp.status_code, 200)
+        sleep.assert_awaited_once()
+
+    def test_a_lasting_server_error_comes_back_after_that_try(self):
+        calls = []
+
+        def handler(request):
+            calls.append(1)
+            return httpx.Response(503)
+
+        resp, _ = self._fetch(handler)
+        self.assertEqual((resp.status_code, len(calls)), (503, 2))
+
+
+class RequestsServerErrorTests(SimpleTestCase):
+    def _fetch(self, handler):
+        from io import StringIO
+
+        from listings.management.commands.sync_requests import Command
+        from listings.models import SyncCity
+
+        command = Command(stdout=StringIO(), stderr=StringIO())
+        command.city = SyncCity(name="الرياض", dealapp_id="a" * 24)
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await command.safe_fetch(client, 1, 1)
+
+        with patch("listings.management.commands.sync_requests.asyncio.sleep", new=AsyncMock()):
+            return asyncio.run(main())
+
+    def test_a_server_error_is_tried_again(self):
+        answers = [httpx.Response(500), httpx.Response(502), httpx.Response(200, json={"data": []})]
+        self.assertEqual(self._fetch(lambda request: answers.pop(0)), {"data": []})
+
+    def test_it_gives_up_after_a_few_tries(self):
+        calls = []
+
+        def handler(request):
+            calls.append(1)
+            return httpx.Response(500, json={"error": {"message": "OOM"}})
+
+        self.assertIsNone(self._fetch(handler))
+        self.assertEqual(len(calls), 5)

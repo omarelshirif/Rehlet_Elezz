@@ -279,11 +279,11 @@ export default function NewPropertyPage() {
               className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
             />
             {images.length > 0 && (
-              <p className="text-xs text-slate-400 font-medium mt-1">
+              <p className="text-xs text-slate-500 font-medium mt-1">
                 تم اختيار {images.length} صورة
               </p>
             )}
-            <p className="text-xs text-slate-400 font-normal mt-1">
+            <p className="text-xs text-slate-500 font-normal mt-1">
               حتى 20 صورة، وبحد أقصى 10 ميجا للصورة (JPG أو PNG أو WEBP)
             </p>
           </div>

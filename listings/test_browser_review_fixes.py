@@ -77,8 +77,8 @@ class LoginMessageTests(APITestCase):
 class AllListingsSourceTests(APITestCase):
     def setUp(self):
         cache.clear()
-        Property.objects.create(title="وكالة", external_id="1", is_agency_property=True, district="الملقا")
-        Property.objects.create(title="عميل", external_id="2", district="النرجس")
+        Property.objects.create(title="وكالة", external_id="1", is_agency_property=True, district="الملقا", image_count=1)
+        Property.objects.create(title="عميل", external_id="2", district="النرجس", image_count=1)
 
     def test_all_shows_both_sources(self):
         self.assertEqual(self.client.get("/api/properties/?source=all").data["count"], 2)

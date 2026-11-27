@@ -4,7 +4,7 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from .matcher import MATCH_FIELDS, find_matches_for_property, find_matches_for_request, refresh_latest_match
-from .models import Property, PropertyImage, PropertyMatch, PropertyRequest
+from .models import Property, PropertyImage, PropertyMatch, PropertyRequest, PropertyVideo
 
 
 def _handle_save(model, instance, created, update_fields, match):
@@ -27,17 +27,40 @@ def auto_match_request(sender, instance, created, update_fields=None, raw=False,
         _handle_save(PropertyRequest, instance, created, update_fields, find_matches_for_request)
 
 
+def _refresh_requests_matched_to(property_id):
+    """Matches to a listing without photos are hidden, so its first photo or the loss of
+    its last one changes what its requests show."""
+    request_ids = list(PropertyMatch.objects.filter(property_id=property_id).values_list("request_id", flat=True))
+    if request_ids:
+        refresh_latest_match(request_ids)
+
+
 @receiver(post_save, sender=PropertyImage)
 def count_added_image(sender, instance, created, raw=False, **kwargs):
-    if created and not raw:
-        Property.objects.filter(pk=instance.property_id).update(image_count=F("image_count") + 1)
+    if not created or raw:
+        return
+    listing = Property.objects.filter(pk=instance.property_id)
+    if listing.filter(image_count=0).update(image_count=1):
+        _refresh_requests_matched_to(instance.property_id)
+    else:
+        listing.update(image_count=F("image_count") + 1)
 
 
 @receiver(post_delete, sender=PropertyImage)
 def count_removed_image(sender, instance, **kwargs):
-    Property.objects.filter(pk=instance.property_id, image_count__gt=0).update(image_count=F("image_count") - 1)
+    listing = Property.objects.filter(pk=instance.property_id)
+    if listing.filter(image_count=1).update(image_count=0):
+        _refresh_requests_matched_to(instance.property_id)
+    else:
+        listing.filter(image_count__gt=0).update(image_count=F("image_count") - 1)
     if instance.image:
         instance.image.delete(save=False)
+
+
+@receiver(post_delete, sender=PropertyVideo)
+def delete_video_file(sender, instance, **kwargs):
+    if instance.video:
+        instance.video.delete(save=False)
 
 
 @receiver(post_delete, sender=PropertyMatch)

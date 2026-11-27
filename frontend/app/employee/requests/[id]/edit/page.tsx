@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
-import type { PropertyRequestItem, StaffMember } from "@/lib/types";
+import type { PropertyRequestItem, RequestFormOptions, StaffMember } from "@/lib/types";
 import CustomerPhoneEditor from "@/components/CustomerPhoneEditor";
+import { phoneSourceOf } from "@/lib/phone-source";
 import EditForm, { type EditField } from "@/components/EditForm";
+import CustomerLink from "@/components/CustomerLink";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +22,15 @@ export default async function EditRequestPage({
     if (err instanceof ApiServerError && err.status === 404) notFound();
     throw err;
   }
-  const staff = await employeeFetch<StaffMember[]>("/employee/staff/");
+  const [staff, options] = await Promise.all([
+    employeeFetch<StaffMember[]>("/employee/staff/"),
+    employeeFetch<RequestFormOptions>("/employee/request-options/"),
+  ]);
+  // What the request has now stays choosable even when no listing has it.
+  const menu = (choices: readonly string[], current: string | null | undefined) =>
+    [...new Set([current ?? "", ...choices])]
+      .filter((choice) => choice || !current)
+      .map((choice) => ({ value: choice, label: choice || "اختر" }));
 
   const fields: EditField[] = [
     {
@@ -32,13 +42,41 @@ export default async function EditRequestPage({
         { value: "للإيجار", label: "إيجار" },
       ],
     },
-    { name: "property_type", label: "نوع العقار المطلوب" },
-    { name: "city", label: "المدينة" },
-    { name: "region", label: "المنطقة" },
-    { name: "district", label: "الأحياء (افصل بينها بـ -)", wide: true },
+    {
+      name: "property_type",
+      label: "نوع العقار المطلوب",
+      type: "select",
+      blankAsText: true,
+      options: menu(options.property_types, request.property_type),
+    },
+    {
+      name: "city",
+      label: "المدينة",
+      type: "select",
+      blankAsText: true,
+      options: menu(options.cities.map((city) => city.name), request.city),
+    },
+    {
+      name: "region",
+      label: "المنطقة",
+      type: "select",
+      blankAsText: true,
+      options: menu(options.regions, request.region),
+    },
+    {
+      name: "district",
+      label: "الأحياء (تقدر تختار أكتر من حي)",
+      type: "multi",
+      choicesBy: { field: "city", choices: options.districts },
+      wide: true,
+    },
     { name: "area", label: "المساحة المطلوبة" },
     { name: "min_price", label: "أقل ميزانية", type: "number" },
     { name: "max_price", label: "أعلى ميزانية", type: "number" },
+    { name: "min_rooms", label: "أقل عدد غرف", type: "number" },
+    { name: "min_bathrooms", label: "أقل عدد دورات مياه", type: "number" },
+    { name: "min_livings", label: "أقل عدد صالات", type: "number" },
+    { name: "staff_notes", label: "ملاحظات (للموظفين فقط)", type: "textarea", wide: true },
     {
       name: "assigned_to",
       label: "الموظف المسؤول",
@@ -60,22 +98,47 @@ export default async function EditRequestPage({
     area: request.area == null ? "" : String(request.area),
     min_price: request.min_price == null ? "" : String(request.min_price),
     max_price: request.max_price == null ? "" : String(request.max_price),
+    min_rooms: request.min_rooms == null ? "" : String(request.min_rooms),
+    min_bathrooms: request.min_bathrooms == null ? "" : String(request.min_bathrooms),
+    min_livings: request.min_livings == null ? "" : String(request.min_livings),
     assigned_to: request.assigned_to == null ? "" : String(request.assigned_to),
+    staff_notes: request.staff_notes ?? "",
   };
 
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center justify-between mb-2 gap-3 flex-wrap">
-          <h1 className="text-2xl font-bold text-navy">تعديل طلب: {request.customer?.name}</h1>
+          <h1 className="text-2xl font-bold text-navy">تعديل طلب: <CustomerLink customer={request.customer} className="underline underline-offset-4 hover:text-gold-deep" /></h1>
           <Link href="/employee/requests" className="text-navy font-medium underline">
             رجوع للطلبات
           </Link>
         </div>
         <p className="text-slate-600 font-normal mb-6">
           رقم العميل:{" "}
-          <CustomerPhoneEditor customerId={request.customer.id} initialPhone={request.customer.phone} />
+          <CustomerPhoneEditor
+            customerId={request.customer.id}
+            initialPhone={request.customer.phone}
+            pullFromRequestId={phoneSourceOf(request.link) ? request.id : undefined}
+            pullSource={phoneSourceOf(request.link)}
+          />
+          {request.link?.startsWith("http") && (
+            <a
+              href={request.link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-navy font-medium underline ms-2"
+            >
+              {request.link.includes("dealapp.sa") ? "فتح الطلب على ديل أب" : "فتح رابط الطلب"}
+            </a>
+          )}
         </p>
+        {request.customer_note && (
+          <div className="mb-6 rounded-lg bg-slate-100 px-4 py-3 text-sm">
+            <span className="font-bold text-navy">ملاحظة العميل في الطلب</span>
+            <p className="mt-1 whitespace-pre-line font-normal text-slate-700">{request.customer_note}</p>
+          </div>
+        )}
         <EditForm
           fields={fields}
           initial={initial}

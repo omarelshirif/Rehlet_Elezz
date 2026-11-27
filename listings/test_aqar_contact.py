@@ -6,11 +6,12 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 from listings.management.commands.sync_ads_aqar import Command, advertiser_names
-from listings.models import Property
+from listings.models import Property, SyncCity
 
 
 def _command():
     command = Command(stdout=StringIO(), stderr=StringIO())
+    command.city = SyncCity(name="الرياض", aqar_id=21)
     command._city_map = {}
     command.total_saved = 0
     command.total_updated = 0

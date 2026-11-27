@@ -49,13 +49,39 @@ def acquire_lock():
     return True
 
 
+# These take most of an hour, nearly all of it waiting on their source, so each keeps a thread
+# of its own and the rest don't queue behind it.
+LONG_TASKS = ("check_listings", "marketing")
+# Before anything else writes, so the day's copy is of the data as the last cycle left it.
+FIRST_IN_QUEUE = "backup_data"
+_queue_thread = None
+
+
+def _run_queue(tasks):
+    """The short tasks, one after another. SQLite takes one writer at a time: a dozen syncs
+    starting together spent the cycle waiting on each other and lost items to "database is
+    locked". Each is claimed only when its turn comes, so the panel shows it waiting, not running."""
+    from .sync_runner import claim_task, run_claimed_task
+
+    for task in tasks:
+        if claim_task(task):
+            run_claimed_task(task)
+
+
 def start_sync_cycle():
-    """Start every task that isn't already running, each in its own thread."""
+    """Start every task that isn't already running: the long ones each in their own thread,
+    the short ones in one queue."""
     from .sync_runner import ALL_COMMANDS, claim_task, run_claimed_task
 
-    for task in ALL_COMMANDS:
-        if claim_task(task):
+    global _queue_thread
+    for task in LONG_TASKS:
+        if task in ALL_COMMANDS and claim_task(task):
             threading.Thread(target=run_claimed_task, args=(task,), daemon=True).start()
+    if _queue_thread and _queue_thread.is_alive():
+        return  # The last cycle's queue is still going; its tasks keep their turn.
+    short = sorted((task for task in ALL_COMMANDS if task not in LONG_TASKS), key=lambda task: task != FIRST_IN_QUEUE)
+    _queue_thread = threading.Thread(target=_run_queue, args=(short,), name="sync-queue", daemon=True)
+    _queue_thread.start()
 
 
 def run_matching_pass():

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from django.test import SimpleTestCase
 
-from listings.management.commands.sync_ads import Command, fetch_list_page
+from listings.management.commands.sync_ads import LIST_PAGE_TRIES, Command, fetch_list_page
 
 GOOD = {"data": [{"id": "1"}]}
 
@@ -58,7 +58,7 @@ class ListPageRetryTests(SimpleTestCase):
             resp, data = _fetch(handler)
             self.assertEqual((resp.status_code, data, len(calls)), (status, None, 1))
 
-    def test_it_gives_up_after_three_tries(self):
+    def test_it_gives_up_after_its_tries(self):
         calls = []
 
         def handler(request):
@@ -67,7 +67,7 @@ class ListPageRetryTests(SimpleTestCase):
 
         with self.assertRaises(httpx.ConnectError):
             _fetch(handler)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), LIST_PAGE_TRIES)
 
         calls.clear()
 
@@ -76,7 +76,7 @@ class ListPageRetryTests(SimpleTestCase):
             return httpx.Response(503)
 
         resp, data = _fetch(busy)
-        self.assertEqual((resp.status_code, data, len(calls)), (503, None, 3))
+        self.assertEqual((resp.status_code, data, len(calls)), (503, None, LIST_PAGE_TRIES))
 
 
 class FailureMessageTests(SimpleTestCase):

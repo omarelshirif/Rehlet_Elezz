@@ -64,6 +64,8 @@ class MatchImagesTests(APITestCase):
             title="t", external_id="1", city="الرياض", purpose="للبيع", property_type="شقة", district="الملقا",
         )
         self.url = f"/api/employee/requests/{self.request_obj.id}/matches/"
+        # Matches to a listing without photos are hidden unless asked for.
+        self.all_url = f"{self.url}?show=all"
 
     def _add_image(self, name):
         return PropertyImage.objects.create(property=self.listing, image=SimpleUploadedFile(name, b"x"))
@@ -76,16 +78,16 @@ class MatchImagesTests(APITestCase):
         self.assertTrue(all(row["url"] for row in rows))
 
     def test_a_listing_with_no_images_gives_an_empty_list(self):
-        self.assertEqual(self.client.get(self.url).data["matches"][0]["property_images"], [])
+        self.assertEqual(self.client.get(self.all_url).data["matches"][0]["property_images"], [])
 
     def test_images_do_not_add_a_query_per_match(self):
         with CaptureQueriesContext(connection) as one:
-            self.client.get(self.url)
+            self.client.get(self.all_url)
         for index in range(2, 6):
             Property.objects.create(
                 title="t", external_id=str(index), city="الرياض", purpose="للبيع", property_type="شقة", district="الملقا",
             )
         self.assertEqual(PropertyMatch.objects.filter(request=self.request_obj).count(), 5)
         with CaptureQueriesContext(connection) as many:
-            self.client.get(self.url)
+            self.client.get(self.all_url)
         self.assertEqual(len(one), len(many))

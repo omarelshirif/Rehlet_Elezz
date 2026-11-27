@@ -49,7 +49,7 @@ export default function SortHeader({
         {label}
         <span className="relative inline-flex w-4 justify-center">
           <SortArrows active={active} descending={descending} />
-          <PendingMark background="bg-slate-50" />
+          <PendingMark background="bg-slate-100" />
         </span>
       </Link>
     </th>

@@ -3,6 +3,7 @@ import type { PublicPropertyDetail } from "@/lib/types";
 import { getFavoriteIds } from "@/lib/api-server";
 import FavoriteButton from "@/components/FavoriteButton";
 import ImageGallery from "@/components/ImageGallery";
+import PropertyVideos from "@/components/PropertyVideos";
 import InquiryForm from "@/components/InquiryForm";
 import { notFound } from "next/navigation";
 import PropertyPrice from "@/components/PropertyPrice";
@@ -57,7 +58,8 @@ export default async function PropertyDetailPage({
     <div className="container mx-auto px-4 py-10">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
         <div className="lg:col-span-2">
-          <ImageGallery images={property.images} title={property.title} />
+          <ImageGallery images={property.images} videos={property.videos} title={property.title} />
+          <PropertyVideos videos={property.videos} />
 
           <div className="mt-8">
             <div className="flex items-start justify-between flex-wrap gap-2">
@@ -109,7 +111,7 @@ export default async function PropertyDetailPage({
               <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-white rounded-xl border border-line p-5 shadow-sm">
                 {specRows(property).map(([label, value]) => (
                   <div key={label as string}>
-                    <dt className="text-xs font-medium text-slate-400">
+                    <dt className="text-xs font-medium text-slate-500">
                       {label}
                     </dt>
                     <dd className="font-medium text-slate-800">{value}</dd>

@@ -2,28 +2,35 @@ import Link from "next/link";
 import CancelRequestButton from "@/components/CancelRequestButton";
 import Pagination from "@/components/Pagination";
 import { accountListFetch } from "@/lib/api-server";
-import type { MyRequest, Paginated } from "@/lib/types";
+import type { FilterOption, MyRequest, Paginated } from "@/lib/types";
+import ListFilters from "@/components/ListFilters";
+import { pickListFilters } from "@/lib/list-filters";
+
+const FILTERS = ["type", "category", "district", "date_from", "date_to"] as const;
+type RequestOptions = { types: FilterOption[]; categories: FilterOption[]; districts: FilterOption[] };
 
 export const dynamic = "force-dynamic";
 
 export default async function MyRequestsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
-  const data = await accountListFetch<Paginated<MyRequest>>(
-    `/me/requests/?page=${page}`,
+  const filters = pickListFilters(sp, FILTERS);
+  const data = await accountListFetch<Paginated<MyRequest> & { filter_options?: RequestOptions }>(
+    `/me/requests/?${new URLSearchParams({ ...filters, page: String(page) }).toString()}`,
     page,
     "/account/requests",
-    sp
+    filters
   );
+  const filtered = Object.keys(filters).length > 0;
 
-  if (data.results.length === 0) {
+  if (data.results.length === 0 && !filtered) {
     return (
       <div className="text-center py-16">
-        <p className="text-slate-400 font-medium mb-4">لا توجد طلبات مرسلة من حسابك</p>
+        <p className="text-slate-500 font-medium mb-4">لا توجد طلبات مرسلة من حسابك</p>
         <Link href="/request" className="inline-block px-6 py-2.5 rounded-lg font-bold bg-navy text-white">
           قدم طلبًا عقاريًا
         </Link>
@@ -33,6 +40,19 @@ export default async function MyRequestsPage({
 
   return (
     <>
+      {data.filter_options && (
+        <ListFilters
+          ariaLabel="تصنيفات طلباتي"
+          menus={[
+            { name: "type", label: "نوع الطلب", options: data.filter_options.types },
+            { name: "category", label: "نوع العقار", options: data.filter_options.categories },
+            { name: "district", label: "الحي", options: data.filter_options.districts, searchLabel: "ابحث عن حي" },
+          ]}
+          dateLabel="تاريخ الطلب"
+          values={filters}
+        />
+      )}
+      {data.results.length === 0 && <p className="text-center text-slate-500 font-medium py-16">لا توجد نتائج بهذه التصنيفات</p>}
       <div className="flex flex-col gap-4">
         {data.results.map((request) => (
           <div key={request.id} className="bg-white rounded-xl shadow-sm border border-line p-5">
@@ -40,7 +60,7 @@ export default async function MyRequestsPage({
               <h2 className="font-bold text-lg text-navy">
                 {request.request_type} - {request.property_type}
               </h2>
-              <span className="text-sm text-slate-400 font-normal">
+              <span className="text-sm text-slate-500 font-normal">
                 {new Date(request.created_at).toLocaleDateString("ar-EG")}
               </span>
             </div>
@@ -59,7 +79,7 @@ export default async function MyRequestsPage({
                   العقارات المناسبة ({request.match_count})
                 </Link>
               ) : (
-                <span className="text-sm font-medium text-slate-400">لا توجد عقارات مناسبة حتى الآن</span>
+                <span className="text-sm font-medium text-slate-500">لا توجد عقارات مناسبة حتى الآن</span>
               )}
               <CancelRequestButton requestId={request.id} />
             </div>
@@ -73,7 +93,7 @@ export default async function MyRequestsPage({
         count={data.count}
         totalPages={data.total_pages}
         pageSize={data.page_size}
-        searchParams={{}}
+        searchParams={filters}
       />
     </>
   );

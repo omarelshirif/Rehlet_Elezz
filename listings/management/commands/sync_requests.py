@@ -5,10 +5,14 @@ from collections import Counter
 import httpx
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from asgiref.sync import sync_to_async
 from django.utils import timezone
-from listings.models import PropertyRequest, Customer, SyncState
-from listings.phones import normalize_phone
-from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
+from listings.request_wishes import wishes_from_note
+from listings.customers import claim_phone, note_name
+from listings.models import PropertyRequest, Customer, SyncProgress
+from listings.phones import is_under_review, normalize_phone, pulled_today, pulls_left
+from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
+from listings.sync_city import DEALAPP, progress_for, region_of, same_city, selected_cities
 from listings.sync_runner import (
     describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
 )
@@ -70,9 +74,15 @@ async def human_delay(min_sec: float = 1.5, max_sec: float = 4.5):
 
 
 def request_details(item: dict) -> dict:
-    """When the customer asked and whether DealApp marks it serious. The flag comes only
-    with a type DealApp actually sent, and a missing date leaves what's stored alone."""
+    """When the customer asked, whether DealApp marks it serious, the customer's own note and
+    whether they prefer a new property. Each comes only when DealApp actually sent it, so a
+    missing value leaves what's stored alone."""
     fields = {}
+    if isinstance(item.get("note"), str):
+        fields["customer_note"] = item["note"].strip()
+    prefers_new = (item.get("relatedQuestions") or {}).get("preferredNewProperty")
+    if isinstance(prefers_new, bool):
+        fields["prefers_new"] = prefers_new
     requested = source_datetime(item.get("createdAt"))
     if requested:
         fields["requested_at"] = requested
@@ -81,18 +91,114 @@ def request_details(item: dict) -> dict:
     return fields
 
 
+def client_identity(client: dict) -> str:
+    """What the customer signed up on DealApp as, or "" when it doesn't say. The request list
+    only tells a seeker from an agent; whether the agent is an owner or a broker comes with
+    the request's own page (agentType), which the daily check reads."""
+    role = str(client.get("role") or "").upper()
+    if role == "CLIENT":
+        return Customer.SEEKER
+    if role == "REAL_STATE_AGENT":
+        return {"OWNER": Customer.OWNER, "BROKER": Customer.BROKER}.get(str(client.get("agentType") or "").upper(), "")
+    return ""
+
+
+DEALAPP_CONTACT_URL = "https://api.dealapp.sa/production/request/{}/communication-interaction"
+# This many contact calls failing one after another ends number pulling for the run.
+PHONE_FAILURES_BEFORE_STOP = 3
+
+
+def contact_method(item: dict) -> str:
+    """The way the customer agreed to be reached that hands over a number, or "" when
+    they only take chat. DealApp gives the number out through its call and WhatsApp buttons."""
+    methods = item.get("notificationMethods") or []
+    return next((method for method in ("CALL_PHONE", "WHATSAPP") if method in methods), "")
+
+
 class Command(BaseCommand):
     help = 'مزامنة الطلبات من DealApp'
 
-    TOKEN = settings.DEALAPP_TOKEN
+    # The account key, read from the sync page's saved keys when a run starts.
+    TOKEN = None
+    key_refused = False
 
     PURPOSE_MAP = {"BUY": "للبيع", "RENT": "للإيجار"}
+
+    # The city being pulled; handle() sets it for each chosen city in turn.
+    city           = None
+    pull_phones    = True
+    phone_failures = 0
+    phones_pulled  = 0
+    phones_missed  = 0
+    phone_budget   = None
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--limit", type=int, default=None,
             help="أقصى عدد طلبات يتم سحبها (افتراضيًا بدون حد أقصى)",
         )
+        parser.add_argument(
+            "--no-phones", action="store_true",
+            help="سحب الطلبات بدون سحب أرقام العملاء",
+        )
+
+    async def pull_phone(self, client, customer, item):
+        """Asks DealApp for the customer's number the way its call button does, and saves it.
+
+        Each call is recorded by DealApp as this account contacting the request, so it is
+        made once: only for a customer with no number yet, on a request this account has
+        not contacted, and only where the customer accepts calls or WhatsApp.
+        """
+        method = contact_method(item)
+        if not self.pull_phones or customer.phone or item.get("isCommunicated") or not method:
+            return
+        if self.phone_budget is None:
+            self.phone_budget = pulls_left(await pulled_today().acount())
+        if self.phone_budget <= 0:
+            self.pull_phones = False
+            self.stdout.write(self.style.WARNING(
+                f"📵 وصلنا لحد سحب الأرقام ({settings.DEALAPP_PHONE_DAILY_LIMIT} كل 24 ساعة)، الباقي في تشغيل لاحق."
+            ))
+            return
+        request_id = item["_id"]
+        await human_delay(2.0, 5.0)
+        try:
+            resp = await client.patch(
+                DEALAPP_CONTACT_URL.format(request_id),
+                json={"type": method, "source": {"page": "requestDetails", "request": request_id}},
+                headers=get_random_headers(self.TOKEN),
+            )
+            data = resp.json().get("data") if resp.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            resp, data = None, None
+        phone = normalize_phone(data.get("phone")) if isinstance(data, dict) else None
+
+        if not phone:
+            status = resp.status_code if resp is not None else "تعذّر الاتصال"
+            self.phone_failures += 1
+            self.phones_missed += 1
+            self.stdout.write(self.style.WARNING(f"📵 ديل أب لم يرجّع رقم عميل الطلب {request_id} ({status})."))
+            # A refused token, a rate limit or a review won't clear within the run; other errors get a few tries.
+            under_review = is_under_review(resp)
+            if under_review:
+                self.stdout.write(self.style.WARNING("📵 حساب ديل أب تحت المراجعة، تواصل مع خدمة عملاء ديل أب."))
+            if under_review or status in (403, 429) or self.phone_failures >= PHONE_FAILURES_BEFORE_STOP:
+                self.pull_phones = False
+                self.stdout.write(self.style.WARNING("📵 تم إيقاف سحب الأرقام لباقي هذا التشغيل."))
+            return
+        self.phone_failures = 0
+        self.phone_budget -= 1
+
+        # The number is who the customer is: one that's already on file means the same person.
+        holder = await sync_to_async(claim_phone)(customer, phone, pulled=True)
+        if holder is None:
+            self.stdout.write(self.style.WARNING(
+                f"☎️ رقم عميل الطلب {request_id} مسجّل لعميل آخر من ديل أب، لم يُحفظ."
+            ))
+            return
+        if holder.pk != customer.pk:
+            self.stdout.write(f"🔗 رقم عميل الطلب {request_id} مسجّل من قبل، فانضمّت طلباته لنفس العميل.")
+        self.phones_pulled += 1
 
     def _item_errors_note(self):
         return f"فشل {sum(self.item_errors.values())} طلب ({describe_item_errors(self.item_errors)})"
@@ -102,31 +208,52 @@ class Command(BaseCommand):
         return f"{self.failure} | {self._item_errors_note()}" if self.item_errors else self.failure
 
     def handle(self, *args, **options):
+        self.TOKEN = self.TOKEN or get_key(DEALAPP_KEY)
         if not self.TOKEN:
-            raise CommandError("DEALAPP_TOKEN غير مضبوط في ملف .env")
+            raise CommandError("مفتاح ديل أب غير محفوظ، أضفه من صفحة المزامنة")
         limit = options.get("limit")
         self.failure = None
         self.item_errors = Counter()
-        started = timezone.now()
-        state, _ = SyncState.objects.get_or_create(task="requests")
-        asyncio.run(self.fetch_and_sync(cutoff=recent_cutoff(state, started), limit=limit))
-        if self.failure:
-            raise CommandError(self.final_failure())
-        if self.item_errors:
-            self.stdout.write(self.style.WARNING(
-                f"⚠️ {self._item_errors_note()}، وسيُعاد فحصها في التشغيل التالي."
+        self.pull_phones = settings.DEALAPP_PULL_PHONES and not options.get("no_phones")
+        cities = selected_cities(DEALAPP)
+        if not cities:
+            self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
+            return
+        totals = Counter()
+        for city in cities:
+            self.city = city
+            self.item_errors = Counter()
+            started = timezone.now()
+            progress = progress_for("requests", city)
+            counts = asyncio.run(self.fetch_and_sync(cutoff=recent_cutoff(progress, started), limit=limit))
+            totals.update(counts or {})
+            if self.key_refused:
+                mark_refused(DEALAPP_KEY)
+            if self.failure:
+                raise CommandError(f"{city.name}: {self.final_failure()}")
+            if self.item_errors:
+                self.stdout.write(self.style.WARNING(
+                    f"⚠️ {city.name}: {self._item_errors_note()}، وسيُعاد فحصها في التشغيل التالي."
+                ))
+                totals["failed"] += sum(self.item_errors.values())
+            elif limit is None:
+                SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
+        if len(cities) > 1:
+            failed = f" | فشل: {totals['failed']}" if totals["failed"] else ""
+            self.stdout.write(self.style.SUCCESS(
+                f"🎉 اكتملت مزامنة {len(cities)} مدن! محفوظ: {totals['saved']} | محدّث: {totals['updated']} "
+                f"| أرقام عملاء: {self.phones_pulled}{failed}"
             ))
-        elif limit is None:
-            SyncState.objects.filter(task="requests").update(checkpoint=started)
 
     async def fetch_and_sync(self, cutoff, limit=None):
+        """Pulls the city's requests and returns how many were new and how many updated."""
         total_saved   = 0
         total_updated = 0
         normal_page   = 1
         serious_page  = 1
         limit_reached = False
 
-        self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
+        self.stdout.write(f"📍 السحب من مدينة: {self.city.name}")
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             while True:
@@ -158,7 +285,7 @@ class Command(BaseCommand):
 
                     try:
                         # حماية إضافية: تخطي أي طلب خارج المدينة المستهدفة قبل حفظ بيانات العميل
-                        if not is_target_city((item.get("city") or {}).get("name_ar")):
+                        if not same_city((item.get("city") or {}).get("name_ar"), self.city.name):
                             continue
 
                         # ===== 1. بيانات العميل =====
@@ -176,7 +303,7 @@ class Command(BaseCommand):
                             continue
 
                         lookup = {"phone": phone} if phone else {"external_id": client_id}
-                        customer, _ = await Customer.objects.aget_or_create(
+                        customer, is_new_customer = await Customer.objects.aget_or_create(
                             **lookup,
                             defaults={
                                 'name':          name,
@@ -184,6 +311,13 @@ class Command(BaseCommand):
                                 **({'external_id': client_id} if phone and client_id else {}),
                             },
                         )
+                        # Same customer under another name: kept on their page beside the first.
+                        if not is_new_customer and name != customer.name:
+                            await sync_to_async(note_name)(customer, name, 'dealapp')
+                        identity = client_identity(client_info)
+                        if identity and customer.identity != identity:
+                            customer.identity = identity
+                            await customer.asave(update_fields=["identity"])
 
                         # ===== 2. نوع العقار والغرض =====
                         raw_purpose      = item.get("purpose", "")
@@ -246,11 +380,23 @@ class Command(BaseCommand):
                                 'min_price':     min_price_val,
                                 'max_price':     max_price_val,
                                 'link':          link,
-                                'region':        'منطقة الرياض',
+                                'region':        region_of(self.city.name),
                                 'is_agency_request': False,
                                 **request_details(item),
                             }
                         )
+
+                        # What the note says plainly, where neither it nor the staff said before.
+                        wishes = {
+                            field: value for field, value in wishes_from_note(obj.customer_note).items()
+                            if getattr(obj, field) is None
+                        }
+                        if wishes:
+                            for field, value in wishes.items():
+                                setattr(obj, field, value)
+                            await obj.asave(update_fields=list(wishes))
+
+                        await self.pull_phone(client, customer, item)
 
                         if created:
                             total_saved += 1
@@ -279,9 +425,11 @@ class Command(BaseCommand):
                 serious_page += 1
                 await human_delay(8.0, 15.0)
 
+        missed = f" (لم يرجع: {self.phones_missed})" if self.phones_missed else ""
         self.stdout.write(self.style.SUCCESS(
-            f"🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated}"
+            f"🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated} | أرقام عملاء: {self.phones_pulled}{missed}"
         ))
+        return {"saved": total_saved, "updated": total_updated}
 
     async def safe_fetch(self, client, normal_page, serious_page, retry=0):
         url     = "https://api.dealapp.sa/production/request"
@@ -290,7 +438,7 @@ class Command(BaseCommand):
             "mixRequests": "true",
             "normalPage":  normal_page,
             "seriousPage": serious_page,
-            "city":        DEALAPP_TARGET_CITY_ID,
+            "city":        self.city.dealapp_id,
         }
         headers = get_random_headers(self.TOKEN)
 
@@ -320,10 +468,21 @@ class Command(BaseCommand):
                 await asyncio.sleep(wait_time)
                 return await self.safe_fetch(client, normal_page, serious_page, retry + 1)
 
+            # DealApp's servers sometimes fail about half the calls for hours (out of memory);
+            # a few more tries, a little apart, get the page through.
+            if resp.status_code in (500, 502, 503, 504) and retry < 4:
+                wait = random.uniform(8.0, 15.0)
+                self.stdout.write(self.style.WARNING(
+                    f"🔁 ديل أب رجّع {resp.status_code} — إعادة المحاولة بعد {wait:.0f}s (محاولة {retry+1}/4)..."
+                ))
+                await asyncio.sleep(wait)
+                return await self.safe_fetch(client, normal_page, serious_page, retry + 1)
+
             if resp.status_code == 403:
                 self.stdout.write(self.style.ERROR(
-                    "🔒 403 Forbidden — التوكن انتهت صلاحيته، جدّد الـ Bearer Token."
+                    "🔒 403 Forbidden — مفتاح ديل أب انتهت صلاحيته، احفظ مفتاحًا جديدًا من صفحة المزامنة."
                 ))
+                self.key_refused = True
                 return None
 
             self.stdout.write(self.style.ERROR(

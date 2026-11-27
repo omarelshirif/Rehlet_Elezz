@@ -27,7 +27,7 @@ export default function PropertyPrice({ price, period }: Props) {
   return (
     <>
       {text}
-      <span className="text-sm font-medium text-slate-400">
+      <span className="text-sm font-medium text-slate-500">
         {" "}
         ريال{period ? ` / ${PERIOD_LABELS[period]}` : ""}
       </span>

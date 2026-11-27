@@ -14,3 +14,9 @@ db.sqlite3-shm
 # Downloaded listing images: runtime data, kept on this PC only
 media/
 dealapp_images/
+
+# This PC only: snapshots of the data, the browser windows' sign-ins, and logs that name posts
+db-*.sqlite3
+haraj-profile/
+whatsapp-profile/
+*.log

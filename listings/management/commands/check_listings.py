@@ -4,6 +4,10 @@ Not appearing in a sync proves nothing: DealApp only lists about 450 ads and the
 Aqar scan only covers the last 30 days. So each listing is asked about directly,
 and only an explicit "not found" from the source ends it. Errors, rate limits and
 DealApp's 403 ("forbidden") leave the listing alone.
+
+Wasalt is asked only whether a listing's page is still there (a HEAD, so no page is
+downloaded), a few at a time. Haraj has no way to ask and Property Finder refuses us on a
+listing's own page, so those two syncs end their own listings.
 """
 import time
 from datetime import timedelta
@@ -11,16 +15,19 @@ from datetime import timedelta
 import httpx
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from listings.management.commands.sync_ads import listing_date
 from listings.management.commands.sync_ads_aqar import AQAR_USER_AGENT, GRAPHQL_URL, aqar_listing_date
-from listings.management.commands.sync_requests import request_details
-from listings.models import Property, PropertyRequest
+from listings.management.commands.sync_requests import client_identity, request_details
+from listings.maps import aqar_location, dealapp_location
+from listings.models import Customer, Property, PropertyRequest
+from listings.source_keys import DEALAPP, get_key
+from listings.wasalt import USER_AGENT as WASALT_USER_AGENT
 
 AQAR_NOT_FOUND = "الإعلان غير موجود"
-AQAR_QUERY = "query($id: Int!) { Listing { get(id: $id) { id create_time published_at } } }"
+AQAR_QUERY = "query($id: Int!) { Listing { get(id: $id) { id create_time published_at location { lat lng } } } }"
 DEALAPP_AD_URL = "https://api.dealapp.sa/production/ad/{}"
 DEALAPP_REQUEST_URL = "https://api.dealapp.sa/production/request/{}"
 CLOSED_REQUEST_STATUSES = ("CLOSED", "EXPIRED", "CANCEL", "DELETE", "REJECT")
@@ -39,6 +46,7 @@ class Command(BaseCommand):
     # DealApp limits ad views per minute and the ads sync shares that limit.
     SOURCES = {
         "aqar": {"model": Property, "regex": r"^[0-9]+$", "batch": 300, "delay": 2.0},
+        "wasalt": {"model": Property, "regex": r"^wasalt-[0-9]+$", "batch": 40, "delay": 5.0},
         "dealapp": {"model": Property, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
         "dealapp_requests": {"model": PropertyRequest, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
     }
@@ -52,9 +60,10 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
             self._check_source("aqar", lambda ext_id: self._check_aqar(client, ext_id))
-        token = settings.DEALAPP_TOKEN
+            self._check_source("wasalt", lambda ext_id: self._check_wasalt(client, ext_id))
+        token = get_key(DEALAPP)
         if not token:
-            self.stdout.write(self.style.WARNING("DEALAPP_TOKEN غير مضبوط، تم تخطي ديل أب."))
+            self.stdout.write(self.style.WARNING("مفتاح ديل أب غير محفوظ، تم تخطي ديل أب."))
             return
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
             self._check_source("dealapp", lambda ext_id: self._check_dealapp(client, token, ext_id))
@@ -65,7 +74,8 @@ class Command(BaseCommand):
         due = timezone.now() - RECHECK_AFTER
         rows = config.get("model", Property).objects.filter(external_id__regex=config["regex"], is_active=True)
         if config.get("model", Property) is Property:
-            rows = rows.filter(is_agency_property=False)
+            # Owners' and brokers' listings aren't public ads: sync_dealapp_marketing ends them.
+            rows = rows.filter(is_agency_property=False, listing_kind=Property.AD)
         return list(
             rows.exclude(source_checked_at__gte=due)
             .order_by(F("source_checked_at").asc(nulls_first=True))
@@ -96,8 +106,13 @@ class Command(BaseCommand):
         # update() skips signals, so queue the rows for matching here.
         model.objects.filter(id__in=ended).update(is_active=False, source_ended_at=now, matched_at=None)
         for pk, external_id in checked.items():
-            if self.found_details.get(external_id):
-                model.objects.filter(id=pk).update(**self.found_details[external_id])
+            details = dict(self.found_details.get(external_id) or {})
+            # Only into an empty field: a link an employee put in stays.
+            location = details.pop("location_url", None)
+            if details:
+                model.objects.filter(id=pk).update(**details)
+            if location:
+                model.objects.filter(Q(location_url__isnull=True) | Q(location_url=""), id=pk).update(location_url=location)
         self.stdout.write(f"🔎 {source}: فحص {len(answered)} | انتهى {len(ended)}")
 
     def _check_aqar(self, client, external_id):
@@ -119,8 +134,23 @@ class Command(BaseCommand):
         listing = ((body.get("data") or {}).get("Listing") or {}).get("get")
         if not listing:
             return UNKNOWN
-        self.found_details[external_id] = aqar_listing_date(listing)
+        self.found_details[external_id] = {**aqar_listing_date(listing), **aqar_location(listing)}
         return LIVE
+
+    def _check_wasalt(self, client, external_id):
+        """Wasalt answers 404 for a listing that is gone and 200 for one that is up."""
+        link = Property.objects.filter(external_id=external_id).values_list("link", flat=True).first()
+        if not link:
+            return UNKNOWN
+        try:
+            response = client.head(link, headers={"user-agent": WASALT_USER_AGENT})
+        except httpx.HTTPError:
+            return UNKNOWN
+        if response.status_code in (401, 403, 429):
+            return STOP
+        if response.status_code in (404, 410):
+            return ENDED
+        return LIVE if response.status_code == 200 else UNKNOWN
 
     def _check_dealapp(self, client, token, external_id):
         try:
@@ -139,7 +169,7 @@ class Command(BaseCommand):
             return UNKNOWN
         if ad.get("published") is False:
             return ENDED
-        self.found_details[external_id] = listing_date(ad)
+        self.found_details[external_id] = {**listing_date(ad), **dealapp_location(ad)}
         return LIVE
 
     def _check_dealapp_request(self, client, token, external_id):
@@ -157,6 +187,10 @@ class Command(BaseCommand):
             request_data = response.json().get("data") or {}
         except (httpx.HTTPError, ValueError, AttributeError):
             return UNKNOWN
+        # Whether the customer is an owner or a broker is only on this page, not in the request list.
+        identity = client_identity(request_data.get("client") or {}) if isinstance(request_data, dict) else ""
+        if identity:
+            Customer.objects.filter(requests__external_id=external_id).exclude(identity=identity).update(identity=identity)
         status = str(request_data.get("status") or "").upper()
         if status.startswith(CLOSED_REQUEST_STATUSES):
             return ENDED

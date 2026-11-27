@@ -6,18 +6,19 @@ from datetime import timedelta
 from urllib.parse import quote
 
 import httpx
+from asgiref.sync import sync_to_async
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from listings.models import Property, PropertyImage, SyncState
-from listings.sync_city import TARGET_CITY_NAME, is_target_city
+from listings.maps import aqar_location
+from listings.models import Property, PropertyImage, SyncProgress
+from listings.sync_city import AQAR, progress_for, same_city, selected_cities
 from listings.sync_runner import LOOKBACK, OVERLAP, source_datetime
 
 # صور Aqar.fm تتوفر كأسماء ملفات فقط عبر GraphQL (حقل imgs) وليست روابط كاملة —
 # النمط الفعلي لِـ CDN اتأكد منه بمعاينة صفحة إعلان حقيقية على الموقع
 AQAR_IMAGE_BASE_URL = "https://images.aqar.fm/webp/750x0/props/"
-AQAR_MAX_IMAGES_PER_LISTING = 20
 
 # قيم rent_period في عقار. اتأكدنا من 2 و3 بمقارنة الأسعار الفعلية (متوسط 5 آلاف مقابل 59 ألف)
 AQAR_RENT_PERIODS = {1: "daily", 2: "monthly", 3: "annual"}
@@ -130,6 +131,7 @@ query FindListings($size: Int!, $from: Int!) {
         status
         family
         premium
+        location { lat lng }
       }
     }
   }
@@ -188,6 +190,8 @@ class Command(BaseCommand):
 
     _city_map:     dict[int, str] = {}
     _session_hdrs: dict           = {}
+    # The city being pulled and its id on the site; set for each chosen city in turn.
+    city                          = None
     _target_city_id: int | None   = None
 
     # ──────────────────────────────────────────────────
@@ -209,7 +213,8 @@ class Command(BaseCommand):
         if not found:
             return ""
         district = found.group(1)
-        for separator in ("-مدينة-", "-منطقة-", f"-{TARGET_CITY_NAME}"):
+        # The city follows the district, with its own words joined by dashes too.
+        for separator in ("-مدينة-", "-منطقة-", f"-{self.city.name.replace(' ', '-')}"):
             district = district.split(separator)[0]
         return district.replace("-", " ").strip()
 
@@ -316,60 +321,83 @@ class Command(BaseCommand):
         self._session_hdrs = get_session_headers()
         now = timezone.now()
 
+        cities = await sync_to_async(selected_cities)(AQAR)
+        if not cities:
+            self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في عقار، لم يُسحب شيء.")
+            return
+
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             await self._load_cities(client)
-
-            # من غير معرّف المدينة مفيش طريقة نحدد السحب، فنقف بدل ما نسحب المملكة كلها
-            self._target_city_id = next(
-                (cid for cid, name in self._city_map.items() if is_target_city(name)),
-                None,
-            )
-            if self._target_city_id is None:
-                self.failure = f"تعذر تحديد معرّف مدينة {TARGET_CITY_NAME} من الموقع"
-                return
-            self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
-
             await delay_between_pages()
 
-            if self.MAX_ADS:
-                await self._sync_window(client, now - LOOKBACK, now)
-            else:
-                state, _ = await SyncState.objects.aget_or_create(task="aqar")
-                if await self._sync_new_listings(client, state, now):
-                    await self._continue_full_scan(client, state, now)
+            # الجديد في كل المدن الأول عشان يوصل كل ساعة، وبعده المراجعة اليومية.
+            up_to_date = []
+            for city in cities:
+                if not self._use_city(city):
+                    return
+                if self.MAX_ADS:
+                    await self._sync_window(client, now - LOOKBACK, now)
+                else:
+                    progress = await sync_to_async(progress_for)("aqar", city)
+                    if await self._sync_new_listings(client, progress, now):
+                        up_to_date.append((city, progress))
+                if self.failure:
+                    return
+
+            # اللي مراجعته أقدم ياخد دوره الأول، عشان مدينة كبيرة ما تاكلش وقت الباقي كل مرة.
+            up_to_date.sort(key=lambda pair: pair[1].last_full_scan_at or now - LOOKBACK)
+            for city, progress in up_to_date:
+                self._use_city(city)
+                await self._continue_full_scan(client, progress, now)
+                if self.failure:
+                    return
 
         self.stdout.write(self.style.SUCCESS(
             f"🎉 اكتملت الدورة: جديد {self.total_saved} | محدّث {self.total_updated}"
         ))
 
-    async def _sync_new_listings(self, client, state, now) -> bool:
-        """اللي نزل من آخر تشغيل، بيتسحب الأول عشان الجديد يوصل كل ساعة."""
-        start = state.checkpoint - OVERLAP if state.checkpoint else now - self.DAY
-        if not await self._sync_window(client, start, now):
+    def _use_city(self, city) -> bool:
+        """Points the run at a city. Its id is read from the site's own list each run."""
+        self.city = city
+        # من غير معرّف المدينة مفيش طريقة نحدد السحب، فنقف بدل ما نسحب المملكة كلها
+        self._target_city_id = next(
+            (cid for cid, name in self._city_map.items() if same_city(name, city.name)),
+            None,
+        )
+        if self._target_city_id is None:
+            self.failure = f"تعذر تحديد معرّف مدينة {city.name} من الموقع"
             return False
-        await SyncState.objects.filter(task="aqar").aupdate(checkpoint=now)
+        self.stdout.write(f"📍 السحب من مدينة: {city.name}")
         return True
 
-    async def _continue_full_scan(self, client, state, now):
+    async def _sync_new_listings(self, client, progress, now) -> bool:
+        """اللي نزل من آخر تشغيل، بيتسحب الأول عشان الجديد يوصل كل ساعة."""
+        start = progress.checkpoint - OVERLAP if progress.checkpoint else now - self.DAY
+        if not await self._sync_window(client, start, now):
+            return False
+        await SyncProgress.objects.filter(pk=progress.pk).aupdate(checkpoint=now)
+        return True
+
+    async def _continue_full_scan(self, client, progress, now):
         """مراجعة آخر 30 يوم يوم بيوم، من الأحدث للأقدم، وبتكمل من مكان ما وقفت."""
         if (
-            state.full_scan_cursor is None
-            and state.last_full_scan_at
-            and now - state.last_full_scan_at < self.FULL_SCAN_EVERY
+            progress.full_scan_cursor is None
+            and progress.last_full_scan_at
+            and now - progress.last_full_scan_at < self.FULL_SCAN_EVERY
         ):
             return
 
         oldest = now - LOOKBACK
-        cursor = state.full_scan_cursor or now
+        cursor = progress.full_scan_cursor or now
         while cursor > oldest:
             start = max(oldest, cursor - self.DAY)
             if not await self._sync_window(client, start, cursor):
                 self.stdout.write("⏸️ المراجعة هتكمل في التشغيل التالي.")
                 return
             cursor = start
-            await SyncState.objects.filter(task="aqar").aupdate(full_scan_cursor=cursor)
+            await SyncProgress.objects.filter(pk=progress.pk).aupdate(full_scan_cursor=cursor)
 
-        await SyncState.objects.filter(task="aqar").aupdate(full_scan_cursor=None, last_full_scan_at=now)
+        await SyncProgress.objects.filter(pk=progress.pk).aupdate(full_scan_cursor=None, last_full_scan_at=now)
         self.stdout.write("✅ اكتملت مراجعة آخر 30 يوم.")
 
     async def _sync_window(self, client, start, end) -> bool:
@@ -395,7 +423,7 @@ class Command(BaseCommand):
 
             # لو الموقع رجّع مدن تانية يبقى الفلتر مش شغال، فنقف بدل ما نلف على المملكة كلها
             if any(item.get("city_id") != self._target_city_id for item in ads_list):
-                self.failure = f"الموقع رجّع إعلانات خارج {TARGET_CITY_NAME}، فلتر المدينة لا يعمل"
+                self.failure = f"الموقع رجّع إعلانات خارج {self.city.name}، فلتر المدينة لا يعمل"
                 return False
 
             self.stdout.write(
@@ -445,6 +473,7 @@ class Command(BaseCommand):
             "is_active":     True,
             "source_ended_at": None,
             **aqar_listing_date(item),
+            **aqar_location(item),
         }
         # التفاصيل (الحي والوصف والرابط) بتتملي من طلب منفصل، فمتتمسحش مع كل تحديث
         obj, created = await Property.objects.aupdate_or_create(
@@ -546,7 +575,7 @@ class Command(BaseCommand):
             "accept":     "image/webp,image/*,*/*;q=0.8",
         }
 
-        for filename in filenames[:AQAR_MAX_IMAGES_PER_LISTING]:
+        for filename in filenames:
             img_url = AQAR_IMAGE_BASE_URL + filename
             try:
                 img_res = await client.get(img_url, headers=img_headers, timeout=10.0)

@@ -93,7 +93,7 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
         }}
         className="w-full border border-line rounded-lg px-3 py-2"
       />
-      <p className="text-xs text-slate-400 font-normal mt-1">
+      <p className="text-xs text-slate-500 font-normal mt-1">
         حتى 20 صورة، وبحد أقصى 10 ميجا للصورة (JPG أو PNG أو WEBP)
       </p>
       {error && (

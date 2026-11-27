@@ -8,6 +8,7 @@ reason nothing here shows the Customer's name, which may have been entered by an
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Q
+from django.db.models.functions import TruncDate
 from django.shortcuts import get_object_or_404
 from django.utils import translation
 from rest_framework import generics, serializers, status
@@ -20,7 +21,12 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from listings.matcher import MIN_VISIBLE_SCORE
 from listings.models import Favorite, Inquiry, Property, PropertyRequest
 
+from .match_filters import _choices, _day, filter_match_list, match_filter_options
+from .property_filters import filter_property_list, property_filter_options
 from .serializers import PropertyRequestCreateSerializer, PropertySerializer, PublicInquiryCreateSerializer
+
+# The request filters a visitor's own list takes; the rest are for the staff's lists.
+MY_REQUEST_FILTERS = ('type', 'category', 'district', 'date_from', 'date_to')
 
 GOOD_MATCH = Q(
     matches__match_score__gte=MIN_VISIBLE_SCORE,
@@ -117,11 +123,17 @@ class FavoritesAPIView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = PropertySerializer
 
+    def _saved(self):
+        return Property.objects.filter(favorited_by__user=self.request.user, is_active=True)
+
     def get_queryset(self):
-        return (
-            Property.objects.filter(favorited_by__user=self.request.user, is_active=True)
-            .prefetch_related('images').order_by('-favorited_by__id')
-        )
+        queryset = self._saved().prefetch_related('images').order_by('-favorited_by__id')
+        return filter_property_list(queryset, self.request.query_params)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response.data['filter_options'] = property_filter_options(self._saved(), None)
+        return response
 
     def create(self, request, *args, **kwargs):
         serializer = FavoriteAddSerializer(data=request.data)
@@ -160,7 +172,18 @@ class MyRequestsAPIView(_ThrottledWhenPosting, generics.ListCreateAPIView):
     throttle_scope = 'public_requests'
 
     def get_queryset(self):
-        return _my_requests(self.request.user)
+        if self.request.method != 'GET':
+            return _my_requests(self.request.user)
+        # Only the filters that mean something to the person who sent the request.
+        params = {name: self.request.query_params.get(name, '') for name in MY_REQUEST_FILTERS}
+        return filter_match_list(_my_requests(self.request.user), params)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        mine = PropertyRequest.objects.filter(submitted_by=request.user, hidden_by_staff=False)
+        options = match_filter_options(mine, None)
+        response.data['filter_options'] = {name: options[name] for name in ('types', 'categories', 'districts')}
+        return response
 
     def get_serializer_class(self):
         return PropertyRequestCreateSerializer if self.request.method == 'POST' else MyRequestSerializer
@@ -190,6 +213,14 @@ class MyRequestMatchesAPIView(generics.ListAPIView):
     serializer_class = PropertySerializer
 
     def get_queryset(self):
+        return filter_property_list(self._suitable(), self.request.query_params)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response.data['filter_options'] = property_filter_options(self._suitable().order_by(), None)
+        return response
+
+    def _suitable(self):
         request_obj = get_object_or_404(_my_requests(self.request.user), pk=self.kwargs['pk'])
         return (
             Property.objects.filter(
@@ -205,8 +236,34 @@ class MyInquiriesAPIView(_ThrottledWhenPosting, generics.ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = 'public_inquiries'
 
+    def _mine(self):
+        return Inquiry.objects.filter(submitted_by=self.request.user)
+
     def get_queryset(self):
-        return Inquiry.objects.filter(submitted_by=self.request.user).select_related('property').order_by('-id')
+        queryset = self._mine().select_related('property').order_by('-id')
+        params = self.request.query_params
+        if statuses := _choices(params, 'status'):
+            queryset = queryset.filter(status__in=statuses)
+        date_from, date_to = _day(params, 'date_from'), _day(params, 'date_to')
+        if date_from or date_to:
+            queryset = queryset.annotate(sent_day=TruncDate('created_at'))
+            if date_from:
+                queryset = queryset.filter(sent_day__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(sent_day__lte=date_to)
+        return queryset
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        labels = dict(Inquiry._meta.get_field('status').choices)
+        counts = self._mine().order_by().values_list('status').annotate(n=Count('id'))
+        response.data['filter_options'] = {
+            'statuses': [
+                {'value': value, 'label': labels.get(value, value), 'count': count}
+                for value, count in sorted(counts, key=lambda row: -row[1])
+            ],
+        }
+        return response
 
     def get_serializer_class(self):
         return PublicInquiryCreateSerializer if self.request.method == 'POST' else MyInquirySerializer

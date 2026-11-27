@@ -111,4 +111,4 @@ class BackupStatusTests(APITestCase):
         backup = self.client.get("/api/employee/sync/status/").data["backup"]
         self.assertEqual(backup["status"], SyncState.FAILED)
         self.assertEqual(backup["last_message"], "فشل")
-        self.assertEqual([task["task"] for task in self.client.get("/api/employee/sync/status/").data["tasks"]], ["ads", "requests", "aqar"])
+        self.assertEqual([task["task"] for task in self.client.get("/api/employee/sync/status/").data["tasks"]], ["ads", "requests", "aqar", "marketing", "haraj", "wasalt", "propertyfinder"])

@@ -12,7 +12,7 @@ class MatchListPaginationTests(APITestCase):
         self.client.force_authenticate(User.objects.create_user(username="s11", password="pw12345678", is_staff=True))
         self.prop = Property.objects.create(
             title="t", external_id="p1", city="الرياض", purpose="للبيع", property_type="شقة",
-            district="الملقا", price_display="400,000",
+            district="الملقا", price_display="400,000", image_count=1,
         )
 
     def _add_requests(self, count, start=0):
@@ -65,7 +65,7 @@ class MatchListOrderTests(APITestCase):
         self.client.force_authenticate(User.objects.create_user(username="s12", password="pw12345678", is_staff=True))
         self.prop = Property.objects.create(
             title="t", external_id="p1", city="الرياض", purpose="للبيع", property_type="شقة",
-            district="الملقا", price_display="400,000",
+            district="الملقا", price_display="400,000", image_count=1,
         )
 
     def _request(self, name):

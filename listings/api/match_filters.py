@@ -6,11 +6,15 @@ from datetime import date
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Value
+from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Coalesce, NullIf, TruncDate
+
+from listings.matcher import district_key, summary_fields, visible_match_q
+from listings.models import Customer, Property, PropertyMatch
 
 # Requests ask for several districts in one field, e.g. "الملقا - الياسمين".
 DISTRICT_SEPARATOR = re.compile(r"\s+-\s+|[،,]")
+IDENTITY_VALUES = {value for value, _ in Customer.IDENTITIES}
 REQUEST_CATEGORY = Coalesce(NullIf('property_category', Value('')), 'property_type')
 
 
@@ -37,8 +41,29 @@ def _day(params, name):
         return None
 
 
-def filter_match_list(queryset, params):
-    """Returns the queryset narrowed by whatever filters the address carries."""
+def our_request_ids():
+    """The requests with a visible match to one of our own listings. Looked up from our listings,
+    which are few, through the property index: asking each request about its own matches instead
+    went through hundreds of thousands of them and took seconds."""
+    ours = list(Property.objects.filter(is_agency_property=True).values_list('id', flat=True))
+    if not ours:
+        return []
+    return list(
+        PropertyMatch.objects.filter(visible_match_q(), property_id__in=ours)
+        .order_by().values_list('request_id', flat=True).distinct()
+    )
+
+
+def matches_our_listing(ids=None):
+    """Whether a request has a visible match with one of our own listings."""
+    return Q(pk__in=our_request_ids() if ids is None else ids)
+
+
+def filter_match_list(queryset, params, prefix="", our_ids=None):
+    """Returns the queryset narrowed by whatever filters the address carries. `prefix` picks the
+    stored numbers of one match list (see matcher.summary_fields): every listing, owners' or brokers'.
+    `our_ids` saves looking up our_request_ids() again when the caller already has them."""
+    _, best_field, count_field = summary_fields(prefix)
     if types := _choices(params, 'type'):
         queryset = queryset.filter(request_type__in=types)
     if categories := _choices(params, 'category'):
@@ -59,11 +84,25 @@ def filter_match_list(queryset, params):
         if date_to:
             queryset = queryset.filter(request_day__lte=date_to)
 
+    if identities := [value for value in _choices(params, 'identity') if value in IDENTITY_VALUES]:
+        queryset = queryset.filter(customer__identity__in=identities)
+
+    if params.get('serious') == 'yes':
+        queryset = queryset.filter(is_serious=True)
+    if params.get('ours') == 'yes':
+        queryset = queryset.filter(matches_our_listing(our_ids))
+
+    # Whether anything was sent to the customer for the request, from any of the three lists.
+    sent = params.get('sent')
+    if sent in ('yes', 'no'):
+        anything_sent = Exists(PropertyMatch.objects.filter(request=OuterRef('pk'), is_sent_to_customer=True))
+        queryset = queryset.filter(anything_sent if sent == 'yes' else ~anything_sent)
+
     for name, field, lookup in (
-        ('score_min', 'best_match_score', 'gte'),
-        ('score_max', 'best_match_score', 'lte'),
-        ('count_min', 'visible_matches', 'gte'),
-        ('count_max', 'visible_matches', 'lte'),
+        ('score_min', best_field, 'gte'),
+        ('score_max', best_field, 'lte'),
+        ('count_min', count_field, 'gte'),
+        ('count_max', count_field, 'lte'),
     ):
         number = _number(params, name)
         if number is not None:
@@ -73,7 +112,7 @@ def filter_match_list(queryset, params):
 
 def is_filtered(params):
     return any(params.get(name) for name in (
-        'type', 'category', 'city', 'district', 'date_from', 'date_to',
+        'type', 'category', 'city', 'district', 'date_from', 'date_to', 'sent', 'serious', 'identity', 'ours',
         'score_min', 'score_max', 'count_min', 'count_max',
     ))
 
@@ -82,7 +121,7 @@ def _counted(rows):
     return [{'value': value, 'count': count} for value, count in rows if value]
 
 
-def match_filter_options(queryset):
+def match_filter_options(queryset, cache_key='match-filter-options'):
     """What each filter can be set to, with how many requests in the list have it."""
     def build():
         def grouped(expression):
@@ -97,8 +136,50 @@ def match_filter_options(queryset):
             'categories': grouped(REQUEST_CATEGORY),
             'cities': grouped(Coalesce('city', Value(''))),
             'districts': _counted(sorted(districts.items(), key=lambda row: row[0])),
+            'identities': grouped(Coalesce('customer__identity', Value(''))),
         }
 
-    if not settings.COUNT_CACHE_SECONDS:
+    if not settings.COUNT_CACHE_SECONDS or cache_key is None:
         return build()
-    return cache.get_or_set('match-filter-options', build, settings.COUNT_CACHE_SECONDS)
+    return cache.get_or_set(cache_key, build, settings.COUNT_CACHE_SECONDS)
+
+
+REQUEST_FORM_OPTIONS_SECONDS = 600
+# Sources sometimes put a street address or a misspelling where the district goes; a real
+# district has more than a couple of listings.
+MIN_LISTINGS_PER_DISTRICT = 3
+
+
+def request_form_options():
+    """What the request forms offer to choose from: the types, cities and districts our own
+    listings have, since those are what a request gets matched against."""
+    from listings.models import SyncCity
+    from listings.sync_city import REGIONS
+
+    def build():
+        active = Property.objects.filter(is_active=True)
+        types = Counter(active.exclude(property_type='').values_list('property_type', flat=True))
+        districts = {}
+        for city, text in active.exclude(city='').values_list('city', 'district'):
+            districts.setdefault(city, Counter()).update(set(districts_in(text)))
+
+        def one_spelling_each(names):
+            # "أحد" and "احد" are one district to the matcher, so the menu lists it once,
+            # under the spelling most listings use.
+            groups = {}
+            for name, listings in names.items():
+                groups.setdefault(district_key(name), Counter())[name] = listings
+            return sorted(
+                spellings.most_common(1)[0][0] for key, spellings in groups.items()
+                if key and sum(spellings.values()) >= MIN_LISTINGS_PER_DISTRICT
+            )
+
+        cities = sorted({*districts, *SyncCity.objects.filter(is_selected=True).values_list('name', flat=True)})
+        return {
+            'property_types': [name for name, _ in types.most_common() if name],
+            'cities': [{'name': city, 'region': REGIONS.get(city, '')} for city in cities],
+            'regions': sorted(set(REGIONS.values())),
+            'districts': {city: one_spelling_each(names) for city, names in districts.items()},
+        }
+
+    return cache.get_or_set('request-form-options', build, REQUEST_FORM_OPTIONS_SECONDS)

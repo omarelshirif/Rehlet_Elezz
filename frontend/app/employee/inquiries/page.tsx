@@ -4,6 +4,7 @@ import type { Inquiry, Paginated } from "@/lib/types";
 import InquiryStatusSelect from "@/components/InquiryStatusSelect";
 import ListSearch from "@/components/ListSearch";
 import Pagination from "@/components/Pagination";
+import CustomerLink from "@/components/CustomerLink";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,7 @@ export default async function EmployeeInquiriesPage({
       <div className="bg-white rounded-xl shadow-sm border border-line overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="bg-slate-50 text-slate-500 font-medium text-right">
+            <tr className="table-head">
               <th className="p-4">العميل</th>
               <th className="p-4">العقار</th>
               <th className="p-4">الرسالة</th>
@@ -51,7 +52,7 @@ export default async function EmployeeInquiriesPage({
             {data.results.map((inquiry) => (
               <tr key={inquiry.id} className="border-t border-line align-top">
                 <td className="p-4 font-medium text-slate-800">
-                  {inquiry.customer_name}
+                  <CustomerLink customer={{ id: inquiry.customer, name: inquiry.customer_name }} />
                   {inquiry.customer_phone && (
                     <a
                       href={`tel:${inquiry.customer_phone}`}
@@ -86,7 +87,7 @@ export default async function EmployeeInquiriesPage({
             ))}
             {data.results.length === 0 && (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-slate-400 font-medium">
+                <td colSpan={5} className="p-8 text-center text-slate-500 font-medium">
                   لا توجد استفسارات
                 </td>
               </tr>

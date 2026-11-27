@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import PropertyImagesCopy from "@/components/PropertyImagesCopy";
-import type { PropertyImage } from "@/lib/types";
+import { copyMedia, mediaItems, MAX_MEDIA, type MediaItem } from "@/components/MediaSelection";
+import { markMatchSent, sendMatchNow } from "@/components/WhatsappSendButton";
+import type { PropertyImage, PropertyVideo } from "@/lib/types";
 
 export interface QueueItem {
   matchId: number;
@@ -11,23 +12,88 @@ export interface QueueItem {
   score: number;
   href: string;
   images: PropertyImage[];
+  videos?: PropertyVideo[];
+}
+
+/** One message to open: what it's about, its link, the matches it covers and the files to paste. */
+interface Step {
+  title: string;
+  href: string;
+  matchIds: number[];
+  media: MediaItem[];
 }
 
 // Enough to choose from without flooding one customer; the employee can tick more.
 const SELECTED_AT_FIRST = 5;
+// As many as the server puts in one message.
+const LISTINGS_PER_MESSAGE = 5;
+
+function chunks<T>(list: T[], size: number): T[][] {
+  return Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
+}
+
+/** One step per listing, each with the message already written for it. */
+function separateSteps(chosen: QueueItem[]): Step[] {
+  return chosen.map((item) => ({
+    title: item.title,
+    href: item.href,
+    matchIds: [item.matchId],
+    media: mediaItems(item.images, item.videos),
+  }));
+}
+
+/** The chosen listings of one request, a few to a message, so the customer isn't greeted once per listing. */
+async function combinedSteps(requestId: number, chosen: QueueItem[]): Promise<Step[]> {
+  const steps: Step[] = [];
+  for (const [index, group] of chunks(chosen, LISTINGS_PER_MESSAGE).entries()) {
+    const res = await fetch(`/api/employee/requests/${requestId}/whatsapp-message`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ match_ids: group.map((item) => item.matchId), follow_up: index > 0 }),
+    });
+    const data: { href?: string; detail?: string } = await res.json().catch(() => ({}));
+    if (!res.ok || !data.href) throw new Error(data.detail ?? "تعذر تجهيز الرسالة.");
+    // WhatsApp takes a limited number of files at once, shared out between the listings.
+    const each = Math.floor(MAX_MEDIA / group.length);
+    steps.push({
+      title: group.length === 1 ? (group[0]?.title ?? "") : `${group.length} عقارات`,
+      href: data.href,
+      matchIds: group.map((item) => item.matchId),
+      media: group.flatMap((item) => mediaItems(item.images, item.videos).slice(0, each)),
+    });
+  }
+  return steps;
+}
 
 /**
- * A WhatsApp link fills in one message and the employee presses send, so several messages
- * can't go at once from here. This walks through the chosen listings one click at a time.
+ * A WhatsApp link fills in one message and the employee presses send, so nothing goes out from
+ * here by itself. This walks through the messages one at a time, and a match counts as sent only
+ * once the employee says the message went out. With `combineForRequestId` the chosen listings
+ * go to that request's customer together, a few to a message.
  */
-export default function WhatsappQueue({ items }: { items: QueueItem[] }) {
+export default function WhatsappQueue({
+  items,
+  combineForRequestId,
+  heading = "إرسال عدة عقارات لهذا العميل",
+  explanation = combineForRequestId === undefined
+    ? "كل عقار في رسالة منفصلة بصوره. اختر العقارات، ثم اضغط إرسال على كل عقار ليخرج للعميل."
+    : `العقارات المختارة تتجمع في رسالة واحدة (حتى ${LISTINGS_PER_MESSAGE} في الرسالة). تفتح الرسالة جاهزة في واتساب ويب لتضغط إرسال.`,
+}: {
+  items: QueueItem[];
+  combineForRequestId?: number;
+  heading?: string;
+  explanation?: string;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState(
     () => new Set(items.slice(0, SELECTED_AT_FIRST).map((item) => item.matchId))
   );
-  const [queue, setQueue] = useState<QueueItem[] | null>(null);
+  const [steps, setSteps] = useState<Step[] | null>(null);
   const [position, setPosition] = useState(0);
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [unmarked, setUnmarked] = useState(0);
+  const [error, setError] = useState("");
 
   const toggle = (matchId: number) => {
     setSelected((prev) => {
@@ -38,37 +104,70 @@ export default function WhatsappQueue({ items }: { items: QueueItem[] }) {
     });
   };
 
-  const markSent = async (matchId: number) => {
+  const start = async () => {
+    const chosen = items.filter((item) => selected.has(item.matchId));
+    setError("");
+    if (combineForRequestId === undefined) {
+      setSteps(separateSteps(chosen));
+      return;
+    }
+    setBusy(true);
     try {
-      const res = await fetch(`/api/employee/matches/${matchId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_sent_to_customer: true }),
-        keepalive: true,
-      });
-      if (!res.ok) throw new Error(`status ${res.status}`);
-    } catch {
-      setUnmarked((count) => count + 1);
+      setSteps(await combinedSteps(combineForRequestId, chosen));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تجهيز الرسالة.");
+    } finally {
+      setBusy(false);
     }
   };
 
+  const advance = () => {
+    setOpened(false);
+    setPosition((current) => current + 1);
+  };
+
+  const confirmSent = async (step: Step) => {
+    setBusy(true);
+    const saved = await Promise.all(step.matchIds.map(markMatchSent));
+    setUnmarked((count) => count + saved.filter((ok) => !ok).length);
+    setBusy(false);
+    advance();
+  };
+
+  /** Sends this step's one listing from the platform's own WhatsApp window, then moves on. */
+  const sendNow = async (step: Step) => {
+    const matchId = step.matchIds[0];
+    if (matchId === undefined) return;
+    setBusy(true);
+    setError("");
+    const result = await sendMatchNow(matchId, step.media);
+    setBusy(false);
+    if (result.ok) advance();
+    else setError(result.error);
+  };
+
+  const skip = () => {
+    setError("");
+    advance();
+  };
+
   const finish = () => {
-    setQueue(null);
+    setSteps(null);
     setPosition(0);
+    setOpened(false);
     setUnmarked(0);
+    setError("");
     // The page gives this component a new key when the unsent list changes, so it starts over.
     router.refresh();
   };
 
   if (items.length === 0) return null;
 
-  if (!queue) {
+  if (!steps) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-line p-5 mb-6">
-        <h3 className="font-bold text-navy mb-1">إرسال عدة عقارات لهذا العميل</h3>
-        <p className="text-sm font-normal text-slate-500 mb-3">
-          كل عقار في رسالة منفصلة. اختر العقارات، وستفتح رسالة كل عقار جاهزة في واتساب ويب لتضغط إرسال.
-        </p>
+        <h3 className="font-bold text-navy mb-1">{heading}</h3>
+        <p className="text-sm font-normal text-slate-500 mb-3">{explanation}</p>
         <ul className="max-h-56 overflow-y-auto flex flex-col gap-1 mb-4">
           {items.map((item) => (
             <li key={item.matchId}>
@@ -79,7 +178,7 @@ export default function WhatsappQueue({ items }: { items: QueueItem[] }) {
                   onChange={() => toggle(item.matchId)}
                 />
                 <span className="line-clamp-1 flex-1">{item.title}</span>
-                <span className="text-xs text-slate-400" dir="ltr">
+                <span className="text-xs text-slate-500" dir="ltr">
                   {Math.round(item.score)}%
                 </span>
               </label>
@@ -88,43 +187,86 @@ export default function WhatsappQueue({ items }: { items: QueueItem[] }) {
         </ul>
         <button
           type="button"
-          disabled={selected.size === 0}
-          onClick={() => setQueue(items.filter((item) => selected.has(item.matchId)))}
+          disabled={selected.size === 0 || busy}
+          onClick={start}
           className="px-5 py-2.5 rounded-lg font-bold bg-green-600 text-white hover:bg-green-700 transition disabled:opacity-50"
         >
-          بدء الإرسال ({selected.size})
+          {busy ? "جاري التجهيز..." : `بدء الإرسال (${selected.size})`}
         </button>
+        {error && <p className="text-red-600 text-xs font-medium mt-2">{error}</p>}
       </div>
     );
   }
 
-  const next = queue[position];
-  const opened = position > 0 ? queue[position - 1] : null;
+  const step = steps[position];
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-green-200 p-5 mb-6 flex flex-col gap-3">
       <h3 className="font-bold text-navy">
-        {next ? `الرسالة ${position + 1} من ${queue.length}` : `تم فتح كل الرسائل (${queue.length})`}
+        {step ? `الرسالة ${position + 1} من ${steps.length}: ${step.title}` : `انتهت كل الرسائل (${steps.length})`}
       </h3>
-      {opened && (
-        <p className="text-sm font-normal text-slate-500">
-          اضغط إرسال في واتساب ويب لرسالة «{opened.title}»، ثم ارجع هنا.
-        </p>
+      {step && step.matchIds.length === 1 && (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => sendNow(step)}
+            className="flex-1 rounded-lg bg-green-600 py-2.5 font-bold text-white hover:bg-green-700 transition disabled:opacity-50"
+          >
+            {busy ? "جاري الإرسال..." : "إرسال للعميل الآن"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={skip}
+            className="rounded-lg border border-line px-4 py-2.5 font-medium text-slate-600 hover:bg-slate-50 transition disabled:opacity-50"
+          >
+            تخطي
+          </button>
+        </div>
       )}
-      {opened && opened.images.length > 0 && <PropertyImagesCopy key={opened.matchId} images={opened.images} />}
-      {next && (
+      {step && error && <p className="text-red-600 text-xs font-medium">{error}</p>}
+      {step && (
         // A named window, so every message reuses one WhatsApp Web tab.
         <a
-          href={next.href}
+          href={step.href}
           target="rehlet-whatsapp-web"
           onClick={() => {
-            markSent(next.matchId);
-            setPosition(position + 1);
+            // The photos go on the clipboard in the same click, to paste in the chat.
+            if (step.media.length) copyMedia(step.media, true).catch(() => undefined);
+            setOpened(true);
           }}
-          className="text-center bg-green-600 text-white rounded-lg py-2.5 font-bold hover:bg-green-700 transition"
+          className={
+            step.matchIds.length === 1 || opened
+              ? "text-sm font-medium text-slate-500 underline self-start"
+              : "text-center bg-green-600 text-white rounded-lg py-2.5 font-bold hover:bg-green-700 transition"
+          }
         >
-          فتح رسالة: {next.title}
+          {opened ? "فتح الرسالة مرة أخرى" : step.matchIds.length === 1 ? "أو افتحها في واتساب ويب وأرسلها بنفسك" : "فتح الرسالة في واتساب"}
         </a>
+      )}
+      {step && opened && (
+        <>
+          <p className="text-sm font-normal text-slate-500">اضغط إرسال في واتساب ويب، ثم أكّد هنا.</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => confirmSent(step)}
+              className="flex-1 rounded-lg bg-green-600 py-2.5 font-bold text-white hover:bg-green-700 transition disabled:opacity-50"
+            >
+              تم الإرسال
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={advance}
+              className="flex-1 rounded-lg border border-line py-2.5 font-medium text-slate-600 hover:bg-slate-50 transition disabled:opacity-50"
+            >
+              لم أرسل، التالي
+            </button>
+          </div>
+        </>
       )}
       {unmarked > 0 && (
         <p className="text-red-600 text-xs font-medium">
@@ -132,7 +274,7 @@ export default function WhatsappQueue({ items }: { items: QueueItem[] }) {
         </p>
       )}
       <button type="button" onClick={finish} className="text-sm font-medium text-slate-500 underline self-start">
-        {next ? "إيقاف الإرسال" : "إنهاء"}
+        {step ? "إيقاف الإرسال" : "إنهاء"}
       </button>
     </div>
   );

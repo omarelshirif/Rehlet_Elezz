@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import Pagination from "@/components/Pagination";
 import PropertyCard from "@/components/PropertyCard";
 import { accountFetch, accountListFetch, ApiServerError, getFavoriteIds } from "@/lib/api-server";
-import type { MyRequest, Paginated, PropertyListItem } from "@/lib/types";
+import type { MyRequest, Paginated, PropertyFilterChoices, PropertyListItem } from "@/lib/types";
+import PropertyFilters from "@/components/PropertyFilters";
+import { pickPropertyFilters } from "@/lib/property-filters";
 
 export const dynamic = "force-dynamic";
 
@@ -12,11 +14,13 @@ export default async function MyRequestMatchesPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
+  const filters = pickPropertyFilters(sp);
+  const filtered = Object.keys(filters).length > 0;
 
   let request: MyRequest;
   try {
@@ -27,11 +31,11 @@ export default async function MyRequestMatchesPage({
   }
 
   const [data, favoriteIds] = await Promise.all([
-    accountListFetch<Paginated<PropertyListItem>>(
-      `/me/requests/${id}/matches/?page=${page}`,
+    accountListFetch<Paginated<PropertyListItem> & { filter_options?: PropertyFilterChoices }>(
+      `/me/requests/${id}/matches/?${new URLSearchParams({ ...filters, page: String(page) }).toString()}`,
       page,
       `/account/requests/${id}`,
-      sp
+      filters
     ),
     getFavoriteIds(),
   ]);
@@ -48,8 +52,13 @@ export default async function MyRequestMatchesPage({
         {[request.district, request.city].filter(Boolean).join(" - ")}
       </p>
 
+      {data.filter_options && (data.results.length > 0 || filtered) && (
+        <PropertyFilters options={data.filter_options} values={filters} keep={{}} />
+      )}
       {data.results.length === 0 ? (
-        <p className="text-center text-slate-400 font-medium py-16">لا توجد عقارات مناسبة حتى الآن</p>
+        <p className="text-center text-slate-500 font-medium py-16">
+          {filtered ? "لا توجد نتائج بهذه التصنيفات" : "لا توجد عقارات مناسبة حتى الآن"}
+        </p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {data.results.map((property) => (
@@ -69,7 +78,7 @@ export default async function MyRequestMatchesPage({
         count={data.count}
         totalPages={data.total_pages}
         pageSize={data.page_size}
-        searchParams={{}}
+        searchParams={filters}
       />
     </>
   );

@@ -2,12 +2,18 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import MultiPicker from "@/components/MultiPicker";
 
 export interface EditField {
   name: string;
   label: string;
-  type?: "text" | "number" | "textarea" | "select" | "checkbox";
+  /** "multi" chooses several values from a list, saved joined with " - ". */
+  type?: "text" | "number" | "textarea" | "select" | "checkbox" | "multi";
   options?: readonly { value: string; label: string }[];
+  /** For "multi": the list to choose from, which depends on what another field is set to. */
+  choicesBy?: { field: string; choices: Readonly<Record<string, readonly string[]>> };
+  /** A select whose empty choice is saved as empty text, for fields the API never stores as null. */
+  blankAsText?: boolean;
   /** Spans the whole row on wide screens. */
   wide?: boolean;
 }
@@ -60,9 +66,9 @@ export default function EditForm({
     setError("");
     // Numbers and choices the API stores as empty must be sent as null, not "".
     const body = Object.fromEntries(
-      fields.map(({ name, type }) => {
+      fields.map(({ name, type, blankAsText }) => {
         const value = values[name];
-        const isNullable = type === "number" || type === "select";
+        const isNullable = type === "number" || (type === "select" && !blankAsText);
         return [name, value === "" && isNullable ? null : value];
       })
     );
@@ -122,7 +128,14 @@ export default function EditForm({
               <label htmlFor={field.name} className="block text-sm font-medium text-slate-600 mb-1">
                 {field.label}
               </label>
-              {field.type === "textarea" ? (
+              {field.type === "multi" ? (
+                <MultiPicker
+                  id={field.name}
+                  value={String(value ?? "")}
+                  options={field.choicesBy?.choices[String(values[field.choicesBy.field] ?? "")] ?? []}
+                  onChange={(next) => update(field.name, next)}
+                />
+              ) : field.type === "textarea" ? (
                 <textarea
                   id={field.name}
                   rows={5}

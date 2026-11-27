@@ -1,0 +1,229 @@
+from datetime import timedelta
+from io import StringIO
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from listings.management.commands import sync_dealapp_marketing as marketing
+from listings.management.commands.check_listings import Command as CheckCommand
+from listings.matcher import run_pending_matches
+from listings.models import Customer, Property, PropertyMatch, PropertyRequest, SyncProgress
+
+RIYADH = {"name_ar": "الرياض"}
+
+
+def entry(ad_id, kind, created=None, city=RIYADH, **ad):
+    item = {
+        "createdAt": (created or timezone.now()).isoformat(),
+        "ad": {
+            "_id": ad_id, "propertyType": {"propertyType_ar": "شقة"}, "purpose": "SALE",
+            "city": city, "district": {"name_ar": "الملقا"}, "price": 400000, "area": 150,
+            "media": {"main": {"url": "https://x/a.jpg"}}, **ad,
+        },
+    }
+    if kind == Property.BROKER:
+        item["commissionSharePercentage"] = 50
+        item["ad"]["advertiser"] = {"name": "مكتب", "phone": "0501234567"}
+    return item
+
+
+def page(rows, last=True):
+    return {"data": rows, "totalPages": 1, "hasNextPage": not last}
+
+
+@override_settings(DEALAPP_TOKEN="test-token")
+class MarketingSyncTests(APITestCase):
+    def run_sync(self, owners, brokers):
+        feeds = {"marketing-requests": owners, "broker-marketing-requests": brokers}
+
+        def fake_get(command, client, endpoint, params):
+            pages = feeds[endpoint]
+            return pages[params["page"] - 1] if params["page"] <= len(pages) else page([])
+
+        with mock.patch.object(marketing.Command, "_get", fake_get), \
+                mock.patch.object(marketing.Command, "_download_photos"), \
+                mock.patch.object(marketing.time, "sleep"):
+            call_command("sync_dealapp_marketing", stdout=StringIO())
+
+    def test_saves_both_kinds_in_riyadh_only(self):
+        self.run_sync(
+            owners=[page([entry("a" * 24, Property.OWNER), entry("b" * 24, Property.OWNER, city={"name_ar": "جدة"})])],
+            brokers=[page([entry("c" * 24, Property.BROKER)])],
+        )
+        owner = Property.objects.get(external_id="a" * 24)
+        broker = Property.objects.get(external_id="c" * 24)
+        self.assertEqual((owner.listing_kind, owner.district, owner.price_value), (Property.OWNER, "الملقا", 400000))
+        self.assertIsNone(owner.advertiser_phone)  # an owner's number is for subscribers only
+        self.assertEqual((broker.listing_kind, broker.commission_share), (Property.BROKER, 50))
+        self.assertIn("ad-details", broker.link)
+        self.assertFalse(Property.objects.filter(external_id="b" * 24).exists())
+
+    def test_a_broker_listing_already_synced_as_an_ad_becomes_a_broker_listing(self):
+        Property.objects.create(title="t", external_id="c" * 24, city="الرياض", purpose="للبيع", property_type="شقة")
+        self.run_sync(owners=[page([])], brokers=[page([entry("c" * 24, Property.BROKER)])])
+        self.assertEqual(Property.objects.get(external_id="c" * 24).listing_kind, Property.BROKER)
+
+    def test_full_scan_takes_out_what_left_each_list(self):
+        self.run_sync(
+            owners=[page([entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER)])],
+            brokers=[page([entry("c" * 24, Property.BROKER), entry("e" * 24, Property.BROKER)])],
+        )
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER)])], brokers=[page([entry("c" * 24, Property.BROKER)])])
+        ended_owner = Property.objects.get(external_id="d" * 24)
+        former_broker = Property.objects.get(external_id="e" * 24)
+        self.assertFalse(ended_owner.is_active)
+        self.assertEqual((former_broker.listing_kind, former_broker.is_active), (Property.AD, True))
+        self.assertIsNone(former_broker.source_checked_at)  # the daily check confirms it as an ad
+
+    def test_hourly_run_stops_at_what_it_already_read(self):
+        self.run_sync(owners=[page([])], brokers=[page([])])
+        old = timezone.now() - timedelta(days=3)
+        self.run_sync(
+            owners=[page([entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER, created=old)])],
+            brokers=[page([])],
+        )
+        self.assertTrue(Property.objects.filter(external_id="a" * 24).exists())
+        self.assertFalse(Property.objects.filter(external_id="d" * 24).exists())
+
+    def test_rate_limit_stops_without_moving_the_checkpoint(self):
+        def limited(command, client, endpoint, params):
+            raise marketing.RateLimited()
+
+        with mock.patch.object(marketing.Command, "_get", limited), self.assertRaises(CommandError):
+            call_command("sync_dealapp_marketing", stdout=StringIO())
+        self.assertIsNone(SyncProgress.objects.get(task="marketing").checkpoint)
+
+    def test_a_short_list_does_not_end_everything(self):
+        self.run_sync(owners=[page([entry(f"{i:024x}", Property.OWNER) for i in range(30)])], brokers=[page([])])
+        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
+        self.run_sync(owners=[page([entry(f"{0:024x}", Property.OWNER)])], brokers=[page([])])
+        self.assertEqual(Property.objects.filter(listing_kind=Property.OWNER, is_active=True).count(), 30)
+
+    def test_takes_every_photo_and_fills_in_only_the_missing_ones(self):
+        ad_id = "a" * 24
+        extra = [{"url": f"https://x/{n}.jpg", "type": "IMAGE"} for n in range(2, 6)]
+        extra.insert(1, {"url": "https://x/clip.mp4", "type": "VIDEO"})
+        item = entry(ad_id, Property.OWNER, media={"main": {"url": "https://x/1.jpg", "type": "IMAGE"}, "extra": extra})
+        command = marketing.Command()
+        with mock.patch.object(marketing.Command, "_download_photos") as download:
+            command._save(None, Property.OWNER, ad_id, item, None)
+        self.assertEqual([url for _, url in download.call_args.args[3]], [f"https://x/{n}.jpg" for n in range(1, 6)])
+
+        # Photo 3 didn't download last time; the rest are saved, one under a name Django made unique.
+        prop = Property.objects.get(external_id=ad_id)
+        for name in (f"mkt_{ad_id}_img_1.jpg", f"mkt_{ad_id}_img_2_Xy12.jpg", f"mkt_{ad_id}_img_4.jpg", f"mkt_{ad_id}_img_5.jpg"):
+            prop.images.create(image=f"properties/images/{name}")
+        with mock.patch.object(marketing.Command, "_download_photos") as download:
+            command._save(None, Property.OWNER, ad_id, item, None)
+        self.assertEqual(download.call_args.args[3], [(3, "https://x/3.jpg")])
+
+        prop.images.create(image=f"properties/images/mkt_{ad_id}_img_3.jpg")
+        with mock.patch.object(marketing.Command, "_download_photos") as download:
+            command._save(None, Property.OWNER, ad_id, item, None)
+        download.assert_not_called()
+
+    def test_an_untyped_video_is_skipped_and_the_photos_after_it_keep_their_numbers(self):
+        ad = {"media": {"main": {"url": "https://x/1.jpg"}, "extra": [
+            {"url": "https://x/clip.MP4?v=2"}, {"url": "https://x/3.webp", "type": "IMAGE"},
+        ]}}
+        self.assertEqual(marketing.numbered_photos(ad), [(1, "https://x/1.jpg"), (3, "https://x/3.webp")])
+
+    def test_a_broker_listing_with_photos_from_the_ads_sync_gets_no_second_copy(self):
+        ad_id = "c" * 24
+        prop = Property.objects.create(title="t", external_id=ad_id, city="الرياض")
+        prop.images.create(image=f"properties/images/ad_{ad_id}_img_1.jpg")
+        with mock.patch.object(marketing.Command, "_download_photos") as download:
+            marketing.Command()._save(None, Property.BROKER, ad_id, entry(ad_id, Property.BROKER), None)
+        download.assert_not_called()
+
+    def test_source_check_leaves_owner_and_broker_listings_alone(self):
+        for ad_id, kind in (("a" * 24, Property.OWNER), ("c" * 24, Property.BROKER), ("f" * 24, Property.AD)):
+            Property.objects.create(title="t", external_id=ad_id, city="الرياض", listing_kind=kind)
+        self.assertEqual([ext for _, ext in CheckCommand()._batch("dealapp")], ["f" * 24])
+
+
+class MatchListsByKindTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(User.objects.create_user(username="k1", password="pw12345678", is_staff=True))
+        self.request_obj = PropertyRequest.objects.create(
+            customer=Customer.objects.create(name="C", phone="0590000888"),
+            purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
+        )
+        for ad_id, kind in (("p1", Property.AD), ("p2", Property.OWNER), ("p3", Property.OWNER), ("p4", Property.BROKER)):
+            Property.objects.create(
+                title="t", external_id=ad_id, city="الرياض", purpose="للبيع", property_type="شقة",
+                district="الملقا", price_display="400,000", listing_kind=kind, image_count=1,
+            )
+        run_pending_matches()
+
+    def _list(self, kind=""):
+        return self.client.get(f"/api/employee/matches/?kind={kind}").data
+
+    def test_each_list_counts_its_own_listings(self):
+        self.assertEqual(PropertyMatch.objects.filter(request=self.request_obj).count(), 4)
+        for kind, expected in (("", 1), ("owner", 2), ("broker", 1)):
+            data = self._list(kind)
+            self.assertEqual(data["total_matches_found"], expected, kind)
+            self.assertEqual([row["total_matches"] for row in data["matches"]], [expected], kind)
+
+    def test_a_request_with_no_listing_of_that_kind_is_left_out(self):
+        Property.objects.filter(listing_kind=Property.BROKER).delete()
+        self.assertEqual(self._list("broker")["count"], 0)
+        self.assertEqual(self._list("owner")["count"], 1)
+
+    def test_request_page_shows_only_that_kind(self):
+        url = f"/api/employee/requests/{self.request_obj.id}/matches/"
+        for query, expected in (("", Property.AD), ("?kind=owner", Property.OWNER), ("?kind=broker", Property.BROKER)):
+            kinds = {row["property"]["listing_kind"] for row in self.client.get(url + query).data["matches"]}
+            self.assertEqual(kinds, {expected}, query)
+
+    def test_property_lists_are_separate(self):
+        for query, expected in (("", {"p1"}), ("?kind=owner", {"p2", "p3"}), ("?kind=broker", {"p4"})):
+            rows = self.client.get(f"/api/employee/properties/{query}").data["results"]
+            ids = set(Property.objects.filter(id__in=[row["id"] for row in rows]).values_list("external_id", flat=True))
+            self.assertEqual(ids, expected, query)
+
+    def test_badges_count_each_kind_on_its_own(self):
+        data = self.client.get("/api/employee/alerts/").data
+        self.assertEqual(
+            (data["new_matches"], data["new_owner_matches"], data["new_broker_matches"]), (1, 2, 1)
+        )
+        self.assertEqual(
+            (data["new_properties"], data["new_owner_properties"], data["new_broker_properties"]), (1, 2, 1)
+        )
+
+    def test_each_list_shows_what_was_sent_to_the_customer_from_any_list(self):
+        self.assertEqual([row["sent_matches"] for row in self._list("owner")["matches"]], [0])
+        PropertyMatch.objects.filter(property__external_id__in=["p1", "p4"]).update(is_sent_to_customer=True)
+        for kind in ("", "owner", "broker"):
+            self.assertEqual([row["sent_matches"] for row in self._list(kind)["matches"]], [2], kind)
+
+    def test_sent_filter_looks_at_every_list(self):
+        self.assertEqual((self._list("owner&sent=yes")["count"], self._list("owner&sent=no")["count"]), (0, 1))
+        PropertyMatch.objects.filter(property__external_id="p4").update(is_sent_to_customer=True)
+        for kind in ("", "owner", "broker"):
+            self.assertEqual((self._list(f"{kind}&sent=yes")["count"], self._list(f"{kind}&sent=no")["count"]), (1, 0))
+
+    def test_serious_filter_keeps_only_serious_requests(self):
+        self.assertEqual(self._list("&serious=yes")["count"], 0)
+        PropertyRequest.objects.filter(pk=self.request_obj.pk).update(is_serious=True)
+        self.assertEqual(self._list("&serious=yes")["count"], 1)
+
+    def test_identity_filter_keeps_the_chosen_kinds_of_customer(self):
+        self.assertEqual(self._list("&identity=owner")["count"], 0)
+        Customer.objects.filter(requests=self.request_obj).update(identity=Customer.OWNER)
+        self.assertEqual(self._list("&identity=owner,broker")["count"], 1)
+        self.assertEqual(self._list("&identity=seeker")["count"], 0)
+        # An unknown value is ignored rather than emptying the list.
+        self.assertEqual(self._list("&identity=nobody")["count"], 1)
+        self.assertIn({"value": "owner", "count": 1}, self._list()["filter_options"]["identities"])
+
+    def test_count_filter_reads_the_list_own_numbers(self):
+        self.assertEqual(self._list("owner&count_min=2")["count"], 1)
+        self.assertEqual(self._list("broker&count_min=2")["count"], 0)

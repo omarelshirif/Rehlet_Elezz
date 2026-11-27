@@ -249,12 +249,15 @@ from django.core.files.base import ContentFile
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
-from listings.models import Property, PropertyImage, SyncState
+from listings.listing_kind import kind_offered
+from listings.maps import dealapp_location
+from listings.models import Property, PropertyImage, SyncProgress
 from listings.phones import normalize_phone
 from listings.sync_runner import (
     LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
 )
-from listings.sync_city import DEALAPP_TARGET_CITY_ID, TARGET_CITY_NAME, is_target_city
+from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
+from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -282,11 +285,14 @@ def get_random_headers(token: str) -> dict:
     return headers
 
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
-LIST_PAGE_TRIES = 3
+SERVER_ERRORS = {500, 502, 503, 504}
+# DealApp's servers sometimes fail about half the calls for hours at a time (out of memory), so a
+# page gets five tries: with three, a run of a dozen pages almost always hit one that failed them all.
+LIST_PAGE_TRIES = 5
 
 
 async def fetch_list_page(client, url, params, headers):
-    """A list page and its JSON. Passing problems get two more tries, with a pause. A refusal
+    """A list page and its JSON. Passing problems get more tries, with a pause. A refusal
     like 401 or 403 comes straight back, and the last error is raised if every try fails."""
     for attempt in range(1, LIST_PAGE_TRIES + 1):
         try:
@@ -302,8 +308,12 @@ async def fetch_list_page(client, url, params, headers):
 
 
 async def fetch_detail(client, url, headers):
-    """When DealApp says to slow down, wait as long as it asks, then try once more."""
+    """When DealApp says to slow down, wait as long as it asks, then try once more. A server
+    error gets one more try too, after a short pause."""
     resp = await client.get(url, headers=headers)
+    if resp.status_code in SERVER_ERRORS:
+        await asyncio.sleep(random.uniform(5.0, 10.0))
+        return await client.get(url, headers=headers)
     if resp.status_code != 429:
         return resp
     try:
@@ -338,15 +348,18 @@ class Command(BaseCommand):
     help = 'مزامنة العروض التفصيلية وصور الهيئة من DealApp بنظام أمان متطور وبدون أخطاء تشفير'
 
     # التوكن الفعلي الخاص بك المنسوخ من السيرفر
-    TOKEN = settings.DEALAPP_TOKEN
+    TOKEN = None
+    key_refused = False
     
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
     RENT_PERIODS = {"DAILY": "daily", "MONTHLY": "monthly", "ANNUALLY": "annual"}
+    # The city being pulled; handle() sets it for each chosen city in turn.
+    city = None
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--limit", type=int, default=None,
-            help="أقصى عدد إعلانات يتم سحبها (افتراضيًا بدون حد أقصى)",
+            help="أقصى عدد إعلانات يتم سحبها من كل مدينة (افتراضيًا بدون حد أقصى)",
         )
 
     def _item_errors_note(self):
@@ -357,29 +370,48 @@ class Command(BaseCommand):
         return f"{self.failure} | {self._item_errors_note()}" if self.item_errors else self.failure
 
     def handle(self, *args, **options):
+        self.TOKEN = self.TOKEN or get_key(DEALAPP_KEY)
         if not self.TOKEN:
-            raise CommandError("DEALAPP_TOKEN غير مضبوط في ملف .env")
+            raise CommandError("مفتاح ديل أب غير محفوظ، أضفه من صفحة المزامنة")
         limit = options.get("limit")
         self.failure = None
         self.item_errors = Counter()
-        started = timezone.now()
-        state, _ = SyncState.objects.get_or_create(task="ads")
-        asyncio.run(self.fetch_and_sync_ads(
-            cutoff=recent_cutoff(state, started),
-            oldest_created=started - LOOKBACK,
-            limit=limit,
-        ))
-        if self.failure:
-            raise CommandError(self.final_failure())
-        if self.item_errors:
-            self.stdout.write(self.style.WARNING(
-                f"⚠️ {self._item_errors_note()}، "
-                "وسيُعاد فحصها في التشغيل التالي."
+        cities = selected_cities(DEALAPP)
+        if not cities:
+            self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
+            return
+        totals = Counter()
+        for city in cities:
+            self.city = city
+            self.item_errors = Counter()
+            started = timezone.now()
+            progress = progress_for("ads", city)
+            counts = asyncio.run(self.fetch_and_sync_ads(
+                cutoff=recent_cutoff(progress, started),
+                oldest_created=started - LOOKBACK,
+                limit=limit,
             ))
-        elif limit is None:
-            SyncState.objects.filter(task="ads").update(checkpoint=started)
+            totals.update(counts or {})
+            if self.key_refused:
+                mark_refused(DEALAPP_KEY)
+            if self.failure:
+                raise CommandError(f"{city.name}: {self.final_failure()}")
+            if self.item_errors:
+                self.stdout.write(self.style.WARNING(
+                    f"⚠️ {city.name}: {self._item_errors_note()}، "
+                    "وسيُعاد فحصها في التشغيل التالي."
+                ))
+                totals["failed"] += sum(self.item_errors.values())
+            elif limit is None:
+                SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
+        if len(cities) > 1:
+            failed = f" | فشل: {totals['failed']}" if totals["failed"] else ""
+            self.stdout.write(self.style.SUCCESS(
+                f"🎉 اكتملت مزامنة {len(cities)} مدن! محفوظ: {totals['saved']} | محدّث: {totals['updated']}{failed}"
+            ))
 
     async def fetch_and_sync_ads(self, cutoff, oldest_created, limit=None):
+        """Pulls the city's ads and returns how many were new and how many updated."""
         list_url = "https://api.dealapp.sa/production/ad"
         details_base_url = "https://api.dealapp.sa/production/ad"
         
@@ -395,7 +427,7 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات العميقة لـ {total_pages * 10} طلب بنظام الـ Delay الذكي..."))
 
-        self.stdout.write(f"📍 السحب محدد على مدينة: {TARGET_CITY_NAME}")
+        self.stdout.write(f"📍 السحب من مدينة: {self.city.name}")
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, http2=True) as client:
             while current_page <= total_pages:
@@ -405,7 +437,7 @@ class Command(BaseCommand):
                 params = {
                     "limit": 10,
                     "page": current_page,
-                    "city": DEALAPP_TARGET_CITY_ID,
+                    "city": self.city.dealapp_id,
                     "sortBy": "refreshed.at",
                     "sort": -1,
                 }
@@ -418,7 +450,8 @@ class Command(BaseCommand):
                     resp, data = await fetch_list_page(client, list_url, params, headers)
                     
                     if resp.status_code == 401:
-                        self.failure = "توكن ديل أب انتهت صلاحيته أو غير صحيح"
+                        self.failure = "توكن ديل أب انتهت صلاحيته أو غير صحيح، احفظ مفتاحًا جديدًا من صفحة المزامنة"
+                        self.key_refused = True
                         break
 
                     # ديل أب بيرفض الصفحات العميقة (حوالي 45)، وده أقصى المتاح مش عطل
@@ -445,7 +478,7 @@ class Command(BaseCommand):
                             continue
 
                         # حماية إضافية: تخطي أي إعلان خارج المدينة المستهدفة قبل طلب تفاصيله
-                        if not is_target_city((item.get("city") or {}).get("name_ar")):
+                        if not same_city((item.get("city") or {}).get("name_ar"), self.city.name):
                             continue
 
                         # الترتيب بآخر تحديث، فأول إعلان أقدم من المطلوب معناه خلصنا
@@ -497,7 +530,11 @@ class Command(BaseCommand):
                                     external_id=ad_id,
                                     defaults={
                                         'title':         ad_details.get("title", "عقار بدون عنوان"),
-                                        'property_type': ad_details.get("propertyType", {}).get("propertyType_ar", ""),
+                                        # A flat filed under its building is saved as the flat it is.
+                                        'property_type': kind_offered(
+                                            ad_details.get("title"),
+                                            ad_details.get("propertyType", {}).get("propertyType_ar", ""),
+                                        ),
                                         'price_display': price_val,
                                         'area':          clean_area,
                                         'city':          ad_details.get("city", {}).get("name_ar", ""),
@@ -511,6 +548,7 @@ class Command(BaseCommand):
                                         'source_ended_at': None,
                                         **responsible_contact(rega_data),
                                         **listing_date(ad_details, item),
+                                        **dealapp_location(ad_details, item),
                                     }
                                 )
 
@@ -584,3 +622,4 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"\n🎉 اكتملت المزامنة الضخمة! محفوظ في الديجانجو: {total_saved} | محدّث: {total_updated}"
         ))
+        return {"saved": total_saved, "updated": total_updated}

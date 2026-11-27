@@ -5,23 +5,17 @@ import NajdiBand from "@/components/NajdiBand";
 import PropertyPrice from "@/components/PropertyPrice";
 import { apiGet, ApiError } from "@/lib/api";
 import { getFavoriteIds } from "@/lib/api-server";
-import type { Paginated, PropertyListItem, PropertyFilterOptions } from "@/lib/types";
+import type { Paginated, PropertyFilterChoices, PropertyListItem, PropertyFilterOptions } from "@/lib/types";
+import { pickPropertyFilters } from "@/lib/property-filters";
 import PropertyCard from "@/components/PropertyCard";
 import Pagination from "@/components/Pagination";
 import FilterBar from "@/components/FilterBar";
 
 export const dynamic = "force-dynamic";
 
-interface HomeSearchParams {
-  source?: string;
-  q?: string;
-  purpose?: string;
-  min_price?: string;
-  max_price?: string;
-  district?: string;
-  property_type?: string;
-  page?: string;
-}
+type HomeSearchParams = Record<string, string | string[] | undefined>;
+
+const NO_FILTER_OPTIONS: PropertyFilterChoices = { purposes: [], types: [], cities: [], districts: [] };
 
 export default async function HomePage({
   searchParams,
@@ -30,28 +24,19 @@ export default async function HomePage({
 }) {
   const sp = await searchParams;
   const source = sp.source === "customers" || sp.source === "agency" ? sp.source : "all";
-  const q = sp.q || "";
-  const purpose = sp.purpose || "";
-  const minPrice = sp.min_price || "";
-  const maxPrice = sp.max_price || "";
-  const district = sp.district || "";
-  const propertyType = sp.property_type || "";
+  const q = typeof sp.q === "string" ? sp.q : "";
+  const filters = pickPropertyFilters(sp);
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
 
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(filters);
   params.set("source", source);
   if (q) params.set("q", q);
-  if (purpose) params.set("purpose", purpose);
-  if (minPrice) params.set("min_price", minPrice);
-  if (maxPrice) params.set("max_price", maxPrice);
-  if (district) params.set("district", district);
-  if (propertyType) params.set("property_type", propertyType);
   params.set("page", String(page));
 
   // The filters are a convenience: the listings should still show without them.
   const filterOptions = await apiGet<PropertyFilterOptions>(
     `/properties/filters/?source=${source}`
-  ).catch(() => ({ districts: [], property_types: [] }));
+  ).catch((): PropertyFilterOptions => ({ districts: [], property_types: [] }));
 
   const favoriteIds = await getFavoriteIds();
 
@@ -74,7 +59,7 @@ export default async function HomePage({
   }
 
   // The welcome only makes sense on arrival, not while someone is working through results.
-  const isLanding = !q && !purpose && !minPrice && !maxPrice && !district && !propertyType && source === "all" && page === 1;
+  const isLanding = !q && Object.keys(filters).length === 0 && source === "all" && page === 1;
   // The newest listings that have a photo: the welcome shows real homes, not stock pictures.
   const showcase = (data?.results ?? []).filter((item) => item.main_image).slice(0, 3);
 
@@ -84,7 +69,7 @@ export default async function HomePage({
         <section className="bg-navy text-white">
           <div className="container mx-auto px-4 pt-12 pb-20 md:pt-16 md:pb-24 grid md:grid-cols-2 gap-10 items-center">
             <div>
-              <h1 className="text-4xl md:text-6xl font-bold leading-[1.25] text-balance">عقارك في الرياض يبدأ من هنا</h1>
+              <h1 className="text-4xl md:text-5xl xl:text-6xl font-bold">عقارك في الرياض يبدأ من هنا</h1>
               <p className="text-slate-300 mt-5 max-w-md text-lg leading-relaxed">
                 تصفّح عقارات البيع والإيجار، أو أخبرنا بما تبحث عنه ونرشّح لك الأنسب.
               </p>
@@ -141,12 +126,8 @@ export default async function HomePage({
           <FilterBar
             source={source}
             q={q}
-            purpose={purpose}
-            minPrice={minPrice}
-            maxPrice={maxPrice}
-            district={district}
-            propertyType={propertyType}
-            options={filterOptions}
+            filters={filters}
+            options={filterOptions.filter_options ?? NO_FILTER_OPTIONS}
           />
         </div>
 
@@ -161,7 +142,7 @@ export default async function HomePage({
           </h2>
 
           {data.results.length === 0 ? (
-            <div className="text-center text-slate-400 font-medium py-20">
+            <div className="text-center text-slate-500 font-medium py-20">
               لا توجد نتائج مطابقة لبحثك
             </div>
           ) : (
@@ -186,15 +167,7 @@ export default async function HomePage({
             count={data.count}
             totalPages={data.total_pages}
             pageSize={data.page_size}
-            searchParams={{
-              source,
-              q,
-              purpose,
-              min_price: minPrice,
-              max_price: maxPrice,
-              district,
-              property_type: propertyType,
-            }}
+            searchParams={{ ...filters, source, q }}
           />
         </>
       )}

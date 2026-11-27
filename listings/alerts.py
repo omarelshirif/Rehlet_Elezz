@@ -15,13 +15,15 @@ NEW_MATCH_WINDOW = timedelta(hours=24)
 TOP_MATCHES_IN_DIGEST = 5
 
 
-def new_matches():
-    """Good matches from the last day that nobody has followed up on yet."""
-    return PropertyMatch.objects.filter(
+def new_matches(kind=None):
+    """Good matches from the last day that nobody has followed up on yet, optionally only
+    with one kind of listing (Property.listing_kind)."""
+    matches = PropertyMatch.objects.filter(
         visible_match_q(),
         is_handled=False,
         created_at__gte=timezone.now() - NEW_MATCH_WINDOW,
     )
+    return matches.filter(property__listing_kind=kind) if kind else matches
 
 
 def _digest_text(matches, total):

@@ -1,12 +1,20 @@
+import PullAdvertiserPhoneButton from "@/components/PullAdvertiserPhoneButton";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
-import type { PropertyDetail } from "@/lib/types";
+import type { PropertyDetail, PropertyMatchesResponse } from "@/lib/types";
+import CustomerLink from "@/components/CustomerLink";
 import ImageGallery from "@/components/ImageGallery";
+import PropertyVideos from "@/components/PropertyVideos";
 import PropertyPrice from "@/components/PropertyPrice";
+import PropertyRequestMatches from "@/components/PropertyRequestMatches";
 import { sourceDateText } from "@/components/SourceDate";
+import MarketPriceNote from "@/components/MarketPriceNote";
+import ValuationDistrictExtras from "@/components/ValuationDistrictExtras";
 
 export const dynamic = "force-dynamic";
+
+const OWNER_LABEL = "مالك العقار";
 
 const specRows = (property: PropertyDetail) =>
   [
@@ -29,7 +37,7 @@ const specRows = (property: PropertyDetail) =>
     ["رقم الرخصة", property.license_number],
     ["رقم المخطط", property.plan_number],
     ["حالة الإعلان", property.status],
-    ["مالك العقار", property.owner?.name],
+    [OWNER_LABEL, property.owner?.name],
     ["جوال المالك", property.owner?.phone],
     ["اسم المعلن", property.advertiser_name],
     ["جوال المعلن", property.advertiser_phone],
@@ -52,12 +60,14 @@ export default async function EmployeePropertyDetailPage({
   }
 
   const sourceLink = property.link?.startsWith("http") ? property.link : null;
+  const matches = await employeeFetch<PropertyMatchesResponse>(`/employee/properties/${id}/matches/`);
 
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
         <div className="lg:col-span-2">
-          <ImageGallery images={property.images} title={property.title} />
+          <ImageGallery images={property.images} videos={property.videos} title={property.title} />
+          <PropertyVideos videos={property.videos} />
 
           <div className="mt-8">
             <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -65,6 +75,9 @@ export default async function EmployeePropertyDetailPage({
                 {property.title}
               </h1>
               <div className="flex items-center gap-2 flex-wrap">
+                {property.external_id?.startsWith("haraj-") && !property.advertiser_phone && (
+                  <PullAdvertiserPhoneButton propertyId={property.id} />
+                )}
                 {sourceLink && (
                   <a
                     href={sourceLink}
@@ -96,6 +109,10 @@ export default async function EmployeePropertyDetailPage({
             <p className="text-2xl font-bold text-navy mt-4">
               <PropertyPrice price={property.price_display} period={property.price_period} />
             </p>
+            <div className="mt-2">
+              <MarketPriceNote market={property.market} />
+            </div>
+            <ValuationDistrictExtras market={property.district_market} />
 
             {property.description && (
               <div className="mt-6">
@@ -114,14 +131,18 @@ export default async function EmployeePropertyDetailPage({
             <dl className="grid grid-cols-1 gap-3">
               {specRows(property).map(([label, value]) => (
                 <div key={label as string} className="flex justify-between border-b border-slate-50 pb-2">
-                  <dt className="text-xs font-medium text-slate-400">{label}</dt>
-                  <dd dir="auto" className="font-medium text-slate-800 text-sm">{value}</dd>
+                  <dt className="text-xs font-medium text-slate-500">{label}</dt>
+                  <dd dir="auto" className="font-medium text-slate-800 text-sm">
+                    {label === OWNER_LABEL ? <CustomerLink customer={property.owner} /> : value}
+                  </dd>
                 </div>
               ))}
             </dl>
           </div>
         </aside>
       </div>
+
+      <PropertyRequestMatches property={property} data={matches} />
     </div>
   );
 }

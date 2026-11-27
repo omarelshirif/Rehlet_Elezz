@@ -8,7 +8,7 @@ from rest_framework.test import APITestCase
 
 from listings import background, matcher, sync_runner
 from listings.management.commands.sync_ads_aqar import Command as AqarCommand
-from listings.models import Customer, Property, PropertyMatch, PropertyRequest, SyncState
+from listings.models import Customer, Property, PropertyMatch, PropertyRequest, SyncCity, SyncProgress, SyncState
 
 
 class MatcherRulesTests(SimpleTestCase):
@@ -44,11 +44,18 @@ class MatcherRulesTests(SimpleTestCase):
 
 class AqarDistrictTests(SimpleTestCase):
     def test_district_stops_before_city_and_listing_id(self):
-        extract = AqarCommand().extract_district_from_uri
+        command = AqarCommand()
+        command.city = SyncCity(name="الرياض")
+        extract = command.extract_district_from_uri
         self.assertEqual(extract("شقة-حي-النهضة-الرياض-منطقة-الرياض-6909335"), "النهضة")
         self.assertEqual(extract("فيلا-حي-الملك-فهد-مدينة-الرياض-1"), "الملك فهد")
         self.assertEqual(extract("شارع-فتحي-الرياض"), "")
         self.assertEqual(extract(""), "")
+
+    def test_district_stops_before_a_city_of_several_words(self):
+        command = AqarCommand()
+        command.city = SyncCity(name="المدينة المنورة")
+        self.assertEqual(command.extract_district_from_uri("شقة-حي-العزيزية-المدينة-المنورة-77"), "العزيزية")
 
 
 class PendingMatchTests(TestCase):
@@ -161,7 +168,7 @@ class SyncRunnerTests(TestCase):
 
     def test_first_run_reaches_back_a_month_then_only_new_items(self):
         now = timezone.now()
-        state = SyncState(task="ads")
+        state = SyncProgress(task="ads")
         self.assertEqual(sync_runner.recent_cutoff(state, now), now - sync_runner.LOOKBACK)
         state.checkpoint = now - timedelta(hours=2)
         self.assertEqual(sync_runner.recent_cutoff(state, now), state.checkpoint - sync_runner.OVERLAP)
@@ -196,10 +203,10 @@ class SyncApiTests(APITestCase):
         self.staff = User.objects.create_user(username="staff9", password="pw12345678", is_staff=True)
         self.client.force_authenticate(self.staff)
 
-    def test_all_three_sources_are_reported_and_startable(self):
+    def test_every_source_is_reported_and_startable(self):
         resp = self.client.get("/api/employee/sync/status/")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual([t["task"] for t in resp.data["tasks"]], ["ads", "requests", "aqar"])
+        self.assertEqual([t["task"] for t in resp.data["tasks"]], ["ads", "requests", "aqar", "marketing", "haraj", "wasalt", "propertyfinder"])
         self.assertEqual(sync_runner.TASK_COMMANDS["aqar"], "sync_ads_aqar")
 
     def test_task_running_in_the_background_is_refused(self):

@@ -89,7 +89,7 @@ export default function RegisterPage() {
               onChange={(e) => setPassword(e.target.value)}
               className="w-full border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-gold"
             />
-            <p className="text-xs text-slate-400 font-normal mt-1">
+            <p className="text-xs text-slate-500 font-normal mt-1">
               8 أحرف على الأقل
             </p>
           </div>

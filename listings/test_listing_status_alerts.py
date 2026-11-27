@@ -30,6 +30,7 @@ def make_property(external_id="6000001", **overrides):
     fields = dict(
         title="عقار", city="الرياض", purpose="للبيع", property_type="شقة",
         district="الملقا", price_display="400,000", external_id=external_id,
+        image_count=1,  # matches only show for listings with photos
     )
     fields.update(overrides)
     return Property.objects.create(**fields)
