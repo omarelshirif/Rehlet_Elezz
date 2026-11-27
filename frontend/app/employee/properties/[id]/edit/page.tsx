@@ -113,7 +113,7 @@ export default async function EditPropertyPage({
           deleteLabel="حذف العقار"
           deleteConfirm="هل تريد حذف هذا العقار؟ لن يظهر للزوار ولا في المطابقات."
         />
-        <PropertyImagesEditor propertyId={property.id} initialImages={property.images} />
+        <PropertyImagesEditor propertyId={property.id} initialImages={property.editable_images ?? []} />
         <PropertyVideosEditor propertyId={property.id} initialVideos={property.videos ?? []} />
       </div>
     </div>

@@ -55,6 +55,8 @@ def count_removed_image(sender, instance, **kwargs):
         listing.filter(image_count__gt=0).update(image_count=F("image_count") - 1)
     if instance.image:
         instance.image.delete(save=False)
+    if instance.cleaned_image:
+        instance.cleaned_image.delete(save=False)
 
 
 @receiver(post_delete, sender=PropertyVideo)

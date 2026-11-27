@@ -55,6 +55,34 @@ class PropertyImageSerializer(serializers.ModelSerializer):
         return media_url(obj.get_url(), self.context.get('request'))
 
 
+class StaffPropertyImageSerializer(PropertyImageSerializer):
+    """A photo as the employee's photo editor shows it: what the check for advertiser details
+    did to it, and the file as it came, so a wrong call can be seen and undone."""
+
+    original_url = serializers.SerializerMethodField()
+
+    class Meta(PropertyImageSerializer.Meta):
+        fields = ['id', 'url', 'clean_status', 'original_url']
+
+    def get_original_url(self, obj):
+        original = obj.image.url if obj.image and obj.image.name else obj.image_url or ''
+        return media_url(original, self.context.get('request'))
+
+
+def shown_images(listing):
+    """A listing's photos in order, without the ones found to be adverts rather than photos.
+    all(), not a new query: lists load the photos once for every listing."""
+    return sorted(
+        (image for image in listing.images.all() if image.clean_status != PropertyImage.ADVERT),
+        key=lambda image: image.pk,
+    )
+
+
+class ShownImagesMixin:
+    def get_images(self, obj):
+        return PropertyImageSerializer(shown_images(obj), many=True, context=self.context).data
+
+
 def media_url(url, request=None):
     """A stored file's address as the browser reaches it."""
     if url and url.startswith('/'):
@@ -110,15 +138,14 @@ class PropertySerializer(serializers.ModelSerializer):
         return rent_period_of(obj)
 
     def get_main_image(self, obj):
-        # all(), not first(): lists prefetch images, and first() would ignore that.
-        image = min(obj.images.all(), key=lambda item: item.pk, default=None)
-        if not image:
+        images = shown_images(obj)
+        if not images:
             return None
-        return PropertyImageSerializer(image, context=self.context).data.get('url')
+        return PropertyImageSerializer(images[0], context=self.context).data.get('url')
 
 
-class PropertyDetailSerializer(serializers.ModelSerializer):
-    images = PropertyImageSerializer(many=True, read_only=True)
+class PropertyDetailSerializer(ShownImagesMixin, serializers.ModelSerializer):
+    images = serializers.SerializerMethodField()
     videos = PropertyVideoSerializer(many=True, read_only=True)
     owner = CustomerSerializer(read_only=True)
     price_period = serializers.SerializerMethodField()
@@ -168,9 +195,15 @@ class EmployeePropertyDetailSerializer(PropertyDetailSerializer):
 
     market = serializers.SerializerMethodField()
     district_market = serializers.SerializerMethodField()
+    editable_images = serializers.SerializerMethodField()
 
     class Meta(PropertyDetailSerializer.Meta):
-        fields = [*PropertyDetailSerializer.Meta.fields, 'market', 'district_market']
+        fields = [*PropertyDetailSerializer.Meta.fields, 'market', 'district_market', 'editable_images']
+
+    def get_editable_images(self, obj):
+        # Every photo, the hidden adverts too: this is where an employee brings one back.
+        images = sorted(obj.images.all(), key=lambda image: image.pk)
+        return StaffPropertyImageSerializer(images, many=True, context=self.context).data
 
     def get_market(self, obj):
         return market_for(obj)
@@ -179,11 +212,11 @@ class EmployeePropertyDetailSerializer(PropertyDetailSerializer):
         return district_market_for(obj)
 
 
-class PublicPropertyDetailSerializer(serializers.ModelSerializer):
+class PublicPropertyDetailSerializer(ShownImagesMixin, serializers.ModelSerializer):
     """What anonymous visitors may see. This is a whitelist on purpose: owner and
     advertiser details, commission and the source link stay employee-only."""
 
-    images = PropertyImageSerializer(many=True, read_only=True)
+    images = serializers.SerializerMethodField()
     videos = PropertyVideoSerializer(many=True, read_only=True)
     description = serializers.SerializerMethodField()
     features = serializers.SerializerMethodField()
@@ -448,9 +481,7 @@ class PropertyMatchSerializer(serializers.ModelSerializer):
         return staff_display_name(obj.sent_by)
 
     def get_property_images(self, obj):
-        # all(), so it uses the images the view already loaded.
-        images = sorted(obj.property.images.all(), key=lambda image: image.pk)
-        return PropertyImageSerializer(images, many=True, context=self.context).data
+        return PropertyImageSerializer(shown_images(obj.property), many=True, context=self.context).data
 
     def get_property_videos(self, obj):
         videos = sorted(obj.property.videos.all(), key=lambda video: video.pk)

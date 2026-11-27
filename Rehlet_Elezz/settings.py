@@ -47,6 +47,12 @@ AGENCY_PHONE = os.environ.get('AGENCY_PHONE', '+966590564760')
 
 # Hourly sync and continuous matching, started automatically with the web server
 BACKGROUND_SYNC_ENABLED = os.environ.get('BACKGROUND_SYNC_ENABLED', 'True') == 'True'
+# Takes advertisers' names, numbers and logos off listing photos before they are shown or sent
+# (listings/image_cleaning.py). Off: no more photos are checked; the copies already cleaned stay in use.
+IMAGE_CLEANING_ENABLED = os.environ.get('IMAGE_CLEANING_ENABLED', 'True') == 'True'
+# How many photos the hourly cycle checks. 0: none on its own, so photos are checked only when
+# one is about to be sent, or when clean_images is run by hand with --limit.
+IMAGE_CLEANING_PER_HOUR = int(os.environ.get('IMAGE_CLEANING_PER_HOUR', '0'))
 
 # Credentials for the data sources, kept in .env and never in code
 DEALAPP_TOKEN = os.environ.get('DEALAPP_TOKEN', '')

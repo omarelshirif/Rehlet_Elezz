@@ -8,3 +8,17 @@ export async function DELETE(
   const { id, imageId } = await params;
   return proxyEmployeeWrite(NextResponse, `/employee/properties/${id}/images/${imageId}/`, "DELETE");
 }
+
+/** Shows and sends the photo as it came, undoing the check for advertiser details. */
+export async function PATCH(
+  _req: Request,
+  { params }: { params: Promise<{ id: string; imageId: string }> }
+) {
+  const { id, imageId } = await params;
+  return proxyEmployeeWrite(
+    NextResponse,
+    `/employee/properties/${id}/images/${imageId}/`,
+    "PATCH",
+    JSON.stringify({ use_original: true })
+  );
+}

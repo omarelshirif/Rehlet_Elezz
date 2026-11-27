@@ -27,6 +27,8 @@ ALL_COMMANDS = {
     "haraj_phones": "pull_haraj_phones",
     # Called every hour, pulls about once a month (see the command).
     "indicator_prices": "sync_indicator_prices",
+    # Last in the queue: the hour's new photos are in by the time it looks for them.
+    "clean_images": "clean_images",
 }
 
 LOOKBACK = timedelta(days=30)

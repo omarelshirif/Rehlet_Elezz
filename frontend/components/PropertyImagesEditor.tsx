@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import type { PropertyImage } from "@/lib/types";
+import type { StaffPropertyImage } from "@/lib/types";
 
 interface Props {
   propertyId: number;
-  initialImages: PropertyImage[];
+  initialImages: StaffPropertyImage[];
+}
+
+function isStaffImage(data: unknown): data is StaffPropertyImage {
+  return typeof data === "object" && data !== null && "id" in data && "clean_status" in data;
 }
 
 // DRF reports errors per field, e.g. {images: ["..."]}.
@@ -35,7 +39,7 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
         setError(firstError(data) || "تعذر رفع الصور");
         return;
       }
-      setImages(data as PropertyImage[]);
+      setImages(data as StaffPropertyImage[]);
     } catch {
       setError("تعذر الاتصال بالخادم");
     } finally {
@@ -58,6 +62,21 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
     }
   };
 
+  const restoreOriginal = async (imageId: number) => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`${endpoint}/${imageId}`, { method: "PATCH" });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok || !isStaffImage(data)) throw new Error(`status ${res.status}`);
+      setImages((prev) => prev.map((image) => (image.id === imageId ? data : image)));
+    } catch {
+      setError("تعذر الرجوع للصورة الأصلية");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="card p-6 mt-6">
       <h2 className="font-bold text-lg text-navy mb-3">صور العقار ({images.length})</h2>
@@ -65,7 +84,36 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
           {images.map((image) => (
             <div key={image.id} className="relative aspect-[4/3] bg-slate-200 rounded-lg overflow-hidden">
-              <Image src={image.url} alt="" fill sizes="200px" className="object-cover" />
+              <Image
+                src={image.url}
+                alt=""
+                fill
+                sizes="200px"
+                className={`object-cover ${image.clean_status === "ad" ? "opacity-40" : ""}`}
+              />
+              {(image.clean_status === "cleaned" || image.clean_status === "ad") && (
+                <div className="absolute bottom-0 inset-x-0 bg-white/90 p-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className={`badge ${image.clean_status === "ad" ? "badge-danger" : "badge-success"}`}>
+                    {image.clean_status === "ad" ? "مخفية: إعلان" : "أزيلت بيانات المعلن"}
+                  </span>
+                  <a
+                    href={image.original_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-medium text-navy underline"
+                  >
+                    الأصل
+                  </a>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => restoreOriginal(image.id)}
+                    className="btn btn-outline btn-sm px-2 py-1 text-xs"
+                  >
+                    {image.clean_status === "ad" ? "أظهرها" : "استخدم الأصل"}
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={busy}

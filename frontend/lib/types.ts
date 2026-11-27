@@ -41,6 +41,16 @@ export interface PropertyImage {
   url: string;
 }
 
+// A photo in the employee's photo editor. Mirrors Django's StaffPropertyImageSerializer.
+export interface StaffPropertyImage extends PropertyImage {
+  // What the check for an advertiser's name, number or logo on the photo found: not checked
+  // yet, nothing on it, taken off a copy, hidden as an advert, an employee chose the original,
+  // or the file couldn't be read.
+  clean_status: "" | "clean" | "cleaned" | "ad" | "kept" | "failed";
+  /** The file as it came, whatever was done to the copy that is shown. */
+  original_url: string;
+}
+
 export interface PropertyVideo {
   id: number;
   url: string;
@@ -133,6 +143,8 @@ export interface PropertyDetail extends PropertyListItem {
   advertiser_phone: string | null;
   link: string | null;
   images: PropertyImage[];
+  /** Every photo, hidden adverts too; only on the employee's own detail endpoint. */
+  editable_images?: StaffPropertyImage[];
   videos?: PropertyVideo[];
   source_ended_at: string | null;
   manager: number | null;

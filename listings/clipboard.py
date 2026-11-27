@@ -10,6 +10,8 @@ import tempfile
 
 from PIL import Image
 
+from .image_cleaning import ready_to_share
+
 MAX_PHOTOS = 30  # WhatsApp sends at most 30 photos and videos at once
 FOLDER = os.path.join(tempfile.gettempdir(), "rehlet-copied-photos")
 # The paths come in through the environment, not the command line, so no path is ever run as code.
@@ -30,14 +32,15 @@ def _fresh_folder():
 def copy_photos(images, videos=()):
     """Copies the photos, then the videos, in this order and returns how many made it. WhatsApp
     reads a pasted file by its name, and synced photos are often WebP saved under .jpg, so each
-    photo is saved as a real JPEG first; videos go as they are."""
+    photo is saved as a real JPEG first; videos go as they are. A photo goes without the
+    advertiser's name and number on it, and one that is an advert doesn't go at all."""
     if sys.platform != "win32":
         raise ClipboardUnavailable("clipboard copy works on Windows only")
     folder = _fresh_folder()
     paths = []
-    for number, image in enumerate(images, start=1):
+    for number, image in enumerate(ready_to_share(images), start=1):
         try:
-            with image.image.open("rb") as handle, Image.open(handle) as picture:
+            with image.shown_file().open("rb") as handle, Image.open(handle) as picture:
                 path = os.path.join(folder, f"photo-{number}.jpg")
                 picture.convert("RGB").save(path, "JPEG", quality=90)
         except (OSError, ValueError):

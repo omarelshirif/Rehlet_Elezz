@@ -60,6 +60,7 @@ from .serializers import (
     EmployeeRequestUpdateSerializer,
     PropertyDetailSerializer,
     PropertyImageSerializer,
+    StaffPropertyImageSerializer,
     PropertyVideoSerializer,
     PropertyVideosUploadSerializer,
     PropertyImagesUploadSerializer,
@@ -631,13 +632,27 @@ class EmployeePropertyImagesAPIView(APIView):
             PropertyImage.objects.create(property=prop, image=image)
         _mark_images_edited(prop)
         return Response(
-            PropertyImageSerializer(prop.images.order_by('id'), many=True, context={'request': request}).data,
+            StaffPropertyImageSerializer(prop.images.order_by('id'), many=True, context={'request': request}).data,
             status=status.HTTP_201_CREATED,
         )
 
 
 class EmployeePropertyImageDetailAPIView(APIView):
+    """DELETE removes a photo. PATCH {"use_original": true} undoes what the check for advertiser
+    details did to it: the photo is shown and sent as it came, and is not checked again."""
+
     permission_classes = [IsAuthenticated, IsStaff]
+
+    def patch(self, request, pk, image_pk):
+        image = get_object_or_404(PropertyImage, pk=image_pk, property_id=pk)
+        if request.data.get('use_original') is not True:
+            return Response({'detail': 'المطلوب use_original'}, status=status.HTTP_400_BAD_REQUEST)
+        if image.cleaned_image:
+            image.cleaned_image.delete(save=False)
+        image.cleaned_image = None
+        image.clean_status = PropertyImage.KEPT
+        image.save(update_fields=['cleaned_image', 'clean_status'])
+        return Response(StaffPropertyImageSerializer(image, context={'request': request}).data)
 
     def delete(self, request, pk, image_pk):
         image = get_object_or_404(PropertyImage, pk=image_pk, property_id=pk)

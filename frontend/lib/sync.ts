@@ -86,6 +86,7 @@ export const TASK_LABELS: Readonly<Record<string, TaskLabel>> = {
   backup_data: { label: "النسخة الاحتياطية" },
   haraj_phones: { label: "أرقام حراج (للتوافقات)" },
   indicator_prices: { label: "أسعار الأحياء (المؤشرات العقارية)" },
+  clean_images: { label: "إزالة بيانات المعلنين من الصور" },
 };
 
 export function isManualTask(task: string): task is ManualTask {

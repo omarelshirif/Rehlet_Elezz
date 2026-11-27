@@ -317,10 +317,33 @@ class PropertyImage(models.Model):
     image     = models.ImageField(upload_to='properties/images/', null=True, blank=True)
     image_url = models.URLField(max_length=500, null=True, blank=True)
 
+    # What the check for an advertiser's name, number or logo on the photo found
+    # (listings/image_cleaning.py). `image` is always the file as it came.
+    UNCHECKED, CLEAN, CLEANED, ADVERT, KEPT, UNREADABLE = "", "clean", "cleaned", "ad", "kept", "failed"
+    CLEAN_STATUSES = [
+        (UNCHECKED, "لم تُفحص"),
+        (CLEAN, "لا شيء عليها"),
+        (CLEANED, "أُزيلت بيانات المعلن"),
+        (ADVERT, "إعلان مخفي"),
+        (KEPT, "الموظف اختار الأصل"),
+        (UNREADABLE, "تعذرت قراءتها"),
+    ]
+    cleaned_image = models.ImageField(upload_to='properties/cleaned/', null=True, blank=True)
+    clean_status = models.CharField(
+        max_length=10, blank=True, default=UNCHECKED, db_default=UNCHECKED, choices=CLEAN_STATUSES, db_index=True,
+    )
+
+    def shown_file(self):
+        """The file to show and to send: the cleaned copy when there is one."""
+        if self.clean_status == self.CLEANED and self.cleaned_image and self.cleaned_image.name:
+            return self.cleaned_image
+        return self.image
+
     def get_url(self):
         # ✅ التحقق من image.name يمنع الـ ValueError
-        if self.image and self.image.name:
-            return self.image.url
+        shown = self.shown_file()
+        if shown and shown.name:
+            return shown.url
         return self.image_url or ""
 
     def __str__(self):

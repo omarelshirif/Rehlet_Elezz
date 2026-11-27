@@ -125,7 +125,7 @@ class CityChoiceApiTests(APITestCase):
 
     def test_panel_reports_the_scheduled_only_tasks_too(self):
         data = self.client.get("/api/employee/sync/status/").data
-        self.assertEqual([task["task"] for task in data["automatic"]], ["check_listings", "backup_data", "haraj_phones", "indicator_prices"])
+        self.assertEqual([task["task"] for task in data["automatic"]], ["check_listings", "backup_data", "haraj_phones", "indicator_prices", "clean_images"])
         self.assertIn("last_finished_at", data["tasks"][0])
 
 
