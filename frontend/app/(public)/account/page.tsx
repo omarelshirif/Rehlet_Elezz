@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Pagination from "@/components/Pagination";
 import PropertyCard from "@/components/PropertyCard";
@@ -6,6 +7,7 @@ import type { Paginated, PropertyFilterChoices, PropertyListItem } from "@/lib/t
 import PropertyFilters from "@/components/PropertyFilters";
 import { pickPropertyFilters } from "@/lib/property-filters";
 
+export const metadata: Metadata = { title: "المفضلة" };
 export const dynamic = "force-dynamic";
 
 export default async function FavoritesPage({

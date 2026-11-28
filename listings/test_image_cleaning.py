@@ -455,8 +455,8 @@ class CleanImagesCommandTests(StoredPhotoTestCase):
     def test_it_checks_up_to_its_limit_and_says_what_is_left(self):
         photos = [self.photo() for _ in range(3)]
         output, _ = self.run_command(limit=2)
-        self.assertIn("صور مفحوصة: 2", output)
-        self.assertIn("الباقي: 1", output)
+        self.assertIn("فحص الصور: فُحص 2", output)
+        self.assertIn("الباقي 1", output)
         statuses = sorted(PropertyImage.objects.filter(pk__in=[p.pk for p in photos]).values_list("clean_status", flat=True))
         self.assertEqual(statuses, ["", "clean", "clean"])
 
@@ -470,7 +470,7 @@ class CleanImagesCommandTests(StoredPhotoTestCase):
         image = self.photo()
         with mock.patch.object(PropertyImage.objects, "bulk_update", side_effect=OperationalError("database is locked")):
             output, _ = self.run_command()
-        self.assertIn("تأجلت لانشغال قاعدة البيانات: 1", output)
+        self.assertIn("تأجل لانشغال قاعدة البيانات 1", output)
         self.assertEqual(PropertyImage.objects.get(pk=image.pk).clean_status, PropertyImage.UNCHECKED)
 
     def test_it_fails_loudly_when_the_reader_cannot_run(self):

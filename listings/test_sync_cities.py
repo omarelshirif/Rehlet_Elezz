@@ -162,7 +162,7 @@ class RequestsPerCityTests(TestCase):
         self.assertLess(abs(seen[1][1] - (started - sync_runner.LOOKBACK)), timedelta(seconds=30))
         for city in (riyadh, jeddah):
             self.assertGreaterEqual(SyncProgress.objects.get(task="requests", city=city).checkpoint, started)
-        self.assertIn("اكتملت مزامنة 2 مدن! محفوظ: 4 | محدّث: 2", output)
+        self.assertIn("طلبات ديل أب: جديد 4، محدّث 2", output)
 
     def test_a_failure_names_its_city_and_keeps_that_city_checkpoint(self):
         riyadh, jeddah = choose(RIYADH, JEDDAH)

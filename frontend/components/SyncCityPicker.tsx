@@ -148,7 +148,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
               onClick={() => remove(city.id)}
               disabled={draft.length === 1}
               aria-label={`إزالة ${city.name}`}
-              title={draft.length === 1 ? "لازم تفضل مدينة واحدة على الأقل" : `إزالة ${city.name}`}
+              title={draft.length === 1 ? "يجب أن تبقى مدينة واحدة على الأقل" : `إزالة ${city.name}`}
               className="grid h-6 w-6 place-items-center rounded-full text-base leading-none hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-30"
             >
               ×
@@ -204,7 +204,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
           />
           {full ? (
             <p className="mt-3 text-sm text-slate-500">
-              وصلت لأقصى عدد ({max} مدن). أزل مدينة لتضيف غيرها.
+              بلغت أقصى عدد ({max} مدن). أزل مدينة لتضيف غيرها.
             </p>
           ) : (
             <ul className="mt-3 grid max-h-56 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
@@ -231,20 +231,20 @@ export default function SyncCityPicker({ onSaved }: Props) {
           {added.length > 0 && (
             <>
               <li>
-                أول سحب لـ{added.map((city) => city.name).join(" و")} بيرجع 30 يوم لورا، فهياخد وقت أطول من
-                المعتاد.
+                أول سحب لـ{added.map((city) => city.name).join(" و")} يعود 30 يومًا إلى الوراء، فيأخذ وقتًا أطول
+                من المعتاد.
               </li>
               <li>
-                كل مدينة زيادة بتزوّد الطلبات على حساب ديل أب، وحد سحب أرقام العملاء اليومي مشترك بين كل
+                كل مدينة إضافية تزيد ما يُطلب من حساب ديل أب، وحد سحب أرقام العملاء اليومي مشترك بين كل
                 المدن.
               </li>
-              <li>المطابقة بتتم بين الطلب والعقار اللي في نفس المدينة بس.</li>
+              <li>التوافق يُحسب بين الطلب والعقار في المدينة نفسها فقط.</li>
             </>
           )}
-          {added.some((city) => !city.dealapp) && <li>المدن اللي عليها «عقار فقط» مفيهاش طلبات عملاء، لأن الطلبات من ديل أب.</li>}
+          {added.some((city) => !city.dealapp) && <li>المدن التي عليها «عقار فقط» ليس فيها طلبات عملاء، لأن الطلبات تأتي من ديل أب.</li>}
           {removed.length > 0 && (
             <li>
-              اللي اتسحب من {removed.map((city) => city.name).join(" و")} يفضل موجود، بس مش هيتسحب منها جديد
+              ما سُحب من {removed.map((city) => city.name).join(" و")} يبقى موجودًا، لكن لن يُسحب منها جديد
               بعد الحفظ.
             </li>
           )}
@@ -253,7 +253,7 @@ export default function SyncCityPicker({ onSaved }: Props) {
 
       {save.kind === "saved" && (
         <p className="mt-3 text-sm font-medium text-emerald-700" role="status">
-          اتحفظت المدن. السحب اللي شغّال دلوقتي يكمل بمدنه، والتغيير يبدأ من السحب اللي بعده.
+          حُفظت المدن. السحب الجاري الآن يكمل بمدنه، والتغيير يبدأ من السحب الذي بعده.
         </p>
       )}
       {save.kind === "error" && (

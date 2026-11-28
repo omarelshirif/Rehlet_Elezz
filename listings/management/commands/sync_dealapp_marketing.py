@@ -38,12 +38,14 @@ from listings.phones import normalize_phone
 from listings.photo_files import is_photo
 from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
-from listings.sync_runner import OVERLAP, describe_item_errors, error_kind, parse_api_datetime
+from listings.sync_runner import (
+    OVERLAP, describe_item_errors, error_kind, failed_part, parse_api_datetime, result_line, save_synced,
+)
 from listings.videos import (
     MAX_VIDEO_BYTES, MAX_VIDEOS_PER_PROPERTY, VIDEO_EXTENSIONS as PLAYABLE_EXTENSIONS, looks_like_video, video_problem,
 )
 
-from .sync_ads import get_random_headers, responsible_contact
+from .sync_ads import KEY_REFUSED, REFUSAL_NOTES, dealapp_refusal, get_random_headers, responsible_contact
 
 TASK = "marketing"
 API = "https://api.dealapp.sa/production/"
@@ -219,22 +221,21 @@ class Command(BaseCommand):
                 if self.failure:
                     break
 
-        summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
-        if self.moved_to_ours:
-            summary += f" | انتقل لعقاراتنا بعد قبول المالك: {self.moved_to_ours}"
-        if self.handed_back:
-            summary += f" | خرج من عقاراتنا بعد انتهاء العرض: {self.handed_back}"
-        if self.ended_ours:
-            summary += f" | انتهى من عقاراتنا بعد خروجه من ديل أب: {self.ended_ours}"
-        if self.item_errors:
-            summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
-        if self.photo_failures:
-            summary += f" | صور لم تُحمّل: {sum(self.photo_failures.values())} ({describe_item_errors(self.photo_failures)})، تُكمَّل في المرة الجاية"
-        if self.video_failures:
-            summary += f" | فيديوهات لم تُحمّل: {sum(self.video_failures.values())} ({describe_item_errors(self.video_failures)})"
+        def not_loaded(what, failures, ending=""):
+            return failures and f"{what} لم تُحمَّل {sum(failures.values())} ({describe_item_errors(failures)}){ending}"
+
+        summary = result_line(
+            "عقارات الملاك والوسطاء", f"جديد {totals['saved']}", f"محدّث {totals['updated']}",
+            self.moved_to_ours and f"انتقل إلى عقاراتنا بعد قبول المالك {self.moved_to_ours}",
+            self.handed_back and f"خرج من عقاراتنا بعد انتهاء العرض {self.handed_back}",
+            self.ended_ours and f"انتهى من عقاراتنا بعد خروجه من ديل أب {self.ended_ours}",
+            failed_part(self.item_errors),
+            not_loaded("صور", self.photo_failures, " وتُستكمل في التشغيل التالي"),
+            not_loaded("فيديوهات", self.video_failures),
+        )
         if self.failure:
             raise CommandError(f"{self.failure} | {summary}")
-        self.stdout.write(self.style.SUCCESS(f"🎉 اكتملت مزامنة الملاك والوسطاء: {summary}"))
+        self.stdout.write(self.style.SUCCESS(summary))
 
     def _sync_city(self, client, city, totals):
         """Both lists for one city. Its progress moves only when neither list failed."""
@@ -310,9 +311,13 @@ class Command(BaseCommand):
             response = client.get(API + endpoint, params=params, headers=get_random_headers(self.token))
             if response.status_code == 200:
                 return response.json()
-            if response.status_code == 401:
-                mark_refused(DEALAPP_KEY)
-                raise CommandError("توكن ديل أب انتهت صلاحيته أو غير صحيح، احفظ مفتاحًا جديدًا من صفحة المزامنة")
+            if response.status_code in (401, 403):
+                # A 403 is the key only when the key itself has run out; otherwise it is the
+                # account's review or its view limit, and a new key would change nothing.
+                refusal = dealapp_refusal(response, self.token)
+                if refusal == KEY_REFUSED:
+                    mark_refused(DEALAPP_KEY)
+                raise CommandError(REFUSAL_NOTES[refusal])
             if response.status_code == 429 and attempt == 0:
                 try:
                     wait = min(max(float(response.headers.get("retry-after", "")), 1.0), 120.0)
@@ -356,7 +361,9 @@ class Command(BaseCommand):
                 self.handed_back += 1
             elif current and current["is_agency_property"]:
                 fields["listing_kind"] = Property.AD  # staff made it ours: it stays with our listings
-        prop, created = Property.objects.update_or_create(external_id=ad_id, defaults=fields)
+        # Both lists are read to the end every day: only what differs from the stored row is
+        # written, so a listing that hasn't changed isn't sent back to the matching queue.
+        prop, created, _ = save_synced(Property, {"external_id": ad_id}, fields)
         if moved:
             self.moved_to_ours += prop.is_agency_property
             # Each match list counts one kind of listing, and this one just changed lists.

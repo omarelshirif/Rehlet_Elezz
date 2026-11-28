@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import SmartMatchesList from "@/components/SmartMatchesList";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "توافقات الملاك" };
 
 export default function OwnerMatchesPage({
   searchParams,

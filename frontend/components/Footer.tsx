@@ -23,7 +23,7 @@ export default function Footer() {
       </div>
       <div className="border-t border-white/10">
         <p className="container mx-auto px-4 py-4 text-xs text-slate-500">
-          © 2026 جميع الحقوق محفوظة لـ{BRAND_NAME}
+          © {new Date().getFullYear()} جميع الحقوق محفوظة لـ{BRAND_NAME}
         </p>
       </div>
       </div>

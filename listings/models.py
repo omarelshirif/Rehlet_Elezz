@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -32,9 +33,14 @@ def budget_display(low, high):
 
 
 def parse_price_value(price_display):
-    """The number in a price like "1,300,000". Unpriced listings ("0", text) have none."""
-    digits = "".join(str(int(c)) if c.isdecimal() else c for c in str(price_display or "")).replace(",", "").strip()
-    return int(digits) if digits.isdigit() and int(digits) > 0 else None
+    """The amount a price like "1,300,000" states, for the lists to filter and sort by.
+    Unpriced listings ("0", text) have none. Read by the matcher's own reader, so a price the
+    matching compares ("1.5 مليون") is one the lists can filter by too."""
+    from .matcher import read_price  # the matcher reads this module's models
+
+    amount = read_price(price_display)
+    return int(amount) if amount else None
+
 
 class Customer(models.Model):
     CUSTOMER_TYPES = [
@@ -55,8 +61,23 @@ class Customer(models.Model):
     identity       = models.CharField(max_length=10, choices=IDENTITIES, blank=True, default='', db_index=True, editable=False, verbose_name="هوية العميل")
     # Empty for a customer with nothing on file from before this was recorded.
     created_at     = models.DateTimeField(auto_now_add=True, null=True, db_index=True)
-    # When DealApp handed the number over; the daily limit on asking counts these.
+    # When a source was last asked for the number, whether or not one came back: DealApp
+    # records the ask either way, so its daily limit counts these (phones.pulled_today).
     phone_pulled_at = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
+    # The customer this account turned out to be: its number is on file under another source's
+    # account. The two can't be folded into one (each source's sync looks its own account up
+    # again), so this one stays and is reached on the other's number.
+    same_as        = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='other_accounts', editable=False,
+    )
+
+    @property
+    def reachable_phone(self):
+        """The number to reach the customer on: their own, or the one on file under the
+        other source's account that is the same person."""
+        if self.phone or not self.same_as_id:
+            return self.phone
+        return self.same_as.phone
 
     def save(self, *args, **kwargs):
         self.phone = normalize_phone(self.phone)
@@ -179,7 +200,8 @@ class Property(models.Model):
     # Kept in step automatically, so lists can filter and sort without parsing or counting.
     price_value = models.BigIntegerField(null=True, blank=True, db_index=True, editable=False)
     image_count = models.PositiveIntegerField(default=0, editable=False)
-    # How many of those photos were found to be adverts and are hidden (listings/image_cleaning.py).
+    # How many of those photos are hidden: found to be adverts, or never read by the check
+    # (PropertyImage.NOT_SHOWN, listings/image_cleaning.py).
     advert_image_count = models.PositiveIntegerField(default=0, db_default=0, editable=False)
 
     def save(self, *args, **kwargs):
@@ -214,6 +236,10 @@ class Property(models.Model):
             models.Index(fields=['is_active', 'is_agency_property', '-image_count', '-id'], name='property_public_list'),
             models.Index(fields=['is_active', 'district'], name='property_active_district'),
             models.Index(fields=['is_active', 'property_type'], name='property_active_type'),
+            # "New in the last day" for each kind of listing, counted for the navigation badges
+            # every minute. With the kind first: an index on the date alone is passed over for
+            # the one on the kind, which reads every listing of the kind (measured).
+            models.Index(fields=['listing_kind', 'created_at'], name='property_kind_created'),
         ]
 
 
@@ -241,12 +267,14 @@ class PropertyRequest(models.Model):
     property_type = models.CharField(max_length=50, choices=PROPERTY_TYPE_CHOICES, verbose_name="نوع العقار")
     external_id    = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف الطلب الخارجي")
     title          = models.CharField(max_length=255, null=True, blank=True, verbose_name="اسم الطلب")
-    customer       = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='requests')
+    # A customer who has requests can't be deleted from under them (merge_customers moves them first).
+    customer       = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='requests')
     property_category = models.CharField(max_length=50, verbose_name="تصنيف العقار")
     property_type  = models.CharField(max_length=100, verbose_name="نوع العقار المطلوب")
     purpose        = models.CharField(max_length=50, verbose_name="الغرض (شراء/إيجار)")
     area           = models.CharField(max_length=100, null=True, blank=True, verbose_name="المساحة المطلوبة")
-    region = models.CharField(max_length=100, verbose_name="المنطقة", default="منطقة مكة المكرمة")
+    # Empty until whoever saves the request says, or works it out from the city (sync_city.region_of).
+    region = models.CharField(max_length=100, verbose_name="المنطقة", default="")
     city = models.CharField(max_length=100, verbose_name="المدينة")    
     district = models.TextField(verbose_name="الأحياء المطلوبة")
     is_agency_request = models.BooleanField(default=True, verbose_name="طلب خاص بالوكالة")
@@ -342,6 +370,9 @@ class PropertyImage(models.Model):
         (KEPT, "الموظف اختار الأصل"),
         (UNREADABLE, "تعذرت قراءتها"),
     ]
+    # What is neither shown nor sent: an advert, and a photo the check could not read, since
+    # nobody knows what is written on it. An employee brings either back from the photo editor.
+    NOT_SHOWN = (ADVERT, UNREADABLE)
     cleaned_image = models.ImageField(upload_to='properties/cleaned/', null=True, blank=True)
     clean_status = models.CharField(
         max_length=10, blank=True, default=UNCHECKED, db_default=UNCHECKED, choices=CLEAN_STATUSES, db_index=True,
@@ -375,7 +406,7 @@ class PropertyVideo(models.Model):
 
 
 class Inquiry(models.Model):
-    customer   = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='inquiries')
+    customer   = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='inquiries')
     property   = models.ForeignKey('Property', on_delete=models.CASCADE, related_name='inquiries')
     message    = models.TextField(blank=True, help_text="ملاحظات العميل أو استفساره")
     status     = models.CharField(max_length=50, default='new', choices=[
@@ -417,6 +448,11 @@ class PropertyMatch(models.Model):
         unique_together = ('request', 'property')
         verbose_name = "تطابق عقاري"
         verbose_name_plural = "المطابقات العقارية"
+        indexes = [
+            # Only the few matches that were sent, by request: "was anything sent for this
+            # request" otherwise reads every one of the request's matches, a million rows in all.
+            models.Index(fields=['request'], condition=Q(is_sent_to_customer=True), name='match_sent_to_customer'),
+        ]
 
     def __str__(self):
         return f"تطابق: {self.property.title} لـ {self.request.customer.name}"
@@ -424,7 +460,7 @@ class PropertyMatch(models.Model):
     def generate_whatsapp_link(self):
         from .whatsapp import message_for, send_link
 
-        return send_link(self.request.customer.phone, message_for(self.request, [self.property]))
+        return send_link(self.request.customer.reachable_phone, message_for(self.request, [self.property]))
 
 
 class SyncState(models.Model):

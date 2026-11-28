@@ -15,7 +15,7 @@ from listings.districts import clean_district
 from listings.maps import aqar_location
 from listings.models import Property, PropertyImage, SyncProgress
 from listings.sync_city import AQAR, progress_for, same_city, selected_cities
-from listings.sync_runner import LOOKBACK, OVERLAP, source_datetime
+from listings.sync_runner import LOOKBACK, OVERLAP, asave_synced, price_change_note, result_line, source_datetime
 
 # صور Aqar.fm تتوفر كأسماء ملفات فقط عبر GraphQL (حقل imgs) وليست روابط كاملة —
 # النمط الفعلي لِـ CDN اتأكد منه بمعاينة صفحة إعلان حقيقية على الموقع
@@ -256,18 +256,24 @@ class Command(BaseCommand):
         return f"https://sa.aqar.fm/property/{ad_id}"
 
     def format_price(self, raw) -> str:
-        try:   return f"{float(raw):,.0f}" if raw else "0"
-        except: return "0"
+        try:
+            return f"{float(raw):,.0f}" if raw else "0"
+        except (TypeError, ValueError, OverflowError):
+            return "0"
 
     def format_area(self, raw):
-        try:   return float(raw) if raw else None
-        except: return None
+        try:
+            return float(raw) if raw else None
+        except (TypeError, ValueError):
+            return None
 
     def format_phone(self, raw) -> str:
         if not raw:
             return ""
-        try:   return str(int(float(raw)))
-        except: return str(raw)
+        try:
+            return str(int(float(raw)))
+        except (TypeError, ValueError, OverflowError):
+            return str(raw)
 
     async def _load_cities(self, client: httpx.AsyncClient):
         try:
@@ -358,7 +364,7 @@ class Command(BaseCommand):
                     return
 
         self.stdout.write(self.style.SUCCESS(
-            f"🎉 اكتملت الدورة: جديد {self.total_saved} | محدّث {self.total_updated}"
+            result_line("إعلانات عقار", f"جديد {self.total_saved}", f"محدّث {self.total_updated}")
         ))
 
     def _use_city(self, city) -> bool:
@@ -397,7 +403,7 @@ class Command(BaseCommand):
         while cursor > oldest:
             start = max(oldest, cursor - self.DAY)
             if not await self._sync_window(client, start, cursor):
-                self.stdout.write("⏸️ المراجعة هتكمل في التشغيل التالي.")
+                self.stdout.write("⏸️ تُستكمل المراجعة في التشغيل التالي.")
                 return
             cursor = start
             await SyncProgress.objects.filter(pk=progress.pk).aupdate(full_scan_cursor=cursor)
@@ -419,7 +425,7 @@ class Command(BaseCommand):
             page_data = await self._fetch_search_page(client, current_from, start, end)
             find_result = ((page_data or {}).get("data") or {}).get("Search", {}).get("find")
             if not find_result:
-                self.failure = f"فشل جلب الإعلانات من عقار ({self.last_problem or 'رد فاضي من الموقع'})"
+                self.failure = f"فشل جلب الإعلانات من عقار ({self.last_problem or 'رد فارغ من الموقع'})"
                 return False
 
             ads_list = find_result.get("listings") or []
@@ -428,7 +434,7 @@ class Command(BaseCommand):
 
             # لو الموقع رجّع مدن تانية يبقى الفلتر مش شغال، فنقف بدل ما نلف على المملكة كلها
             if any(item.get("city_id") != self._target_city_id for item in ads_list):
-                self.failure = f"الموقع رجّع إعلانات خارج {self.city.name}، فلتر المدينة لا يعمل"
+                self.failure = f"أعاد الموقع إعلانات من خارج {self.city.name}، فلتر المدينة لا يعمل"
                 return False
 
             self.stdout.write(
@@ -481,20 +487,20 @@ class Command(BaseCommand):
             **aqar_location(item),
         }
         # التفاصيل (الحي والوصف والرابط) بتتملي من طلب منفصل، فمتتمسحش مع كل تحديث
-        obj, created = await Property.objects.aupdate_or_create(
-            external_id=ad_id,
-            defaults=changing_fields,
-            create_defaults={
-                **changing_fields,
-                "external_id":   ad_id,
-                "city":          self._city_map.get(item.get("city_id") or 0, ""),
-            },
+        # Only what differs from the stored row is written: the daily review sees a month of
+        # listings again, and an unchanged one must not go back to the matching queue.
+        saved = await asave_synced(
+            Property, {"external_id": ad_id}, changing_fields,
+            create_fields={**changing_fields, "city": self._city_map.get(item.get("city_id") or 0, "")},
         )
-        if created:
+        obj = saved.row
+        if saved.created:
             self.total_saved += 1
             self.stdout.write(self.style.SUCCESS(f"  🆕 {obj.title} | {obj.price_display} ر.س"))
             return True
         self.total_updated += 1
+        if "price_display" in saved.changed:
+            self.stdout.write(price_change_note(saved))
         needs_images = "images" not in obj.staff_edited_fields and not await obj.images.aexists()
         # الإعلانات القديمة بتتحفظ من غير اسم الشخص، فبتكمل لما البحث يوصلها.
         needs_person = not obj.agent_name and "agent_name" not in obj.staff_edited_fields
@@ -546,13 +552,10 @@ class Command(BaseCommand):
                 "livings":          listing.get("livings") or None,
                 **({"city": listing.get("city")} if listing.get("city") else {}),
             }
-            rows = Property.objects.filter(external_id=str(ad_id))
-            # اللي صححه موظف بإيده ما يتكتبش فوقه
-            edited = await rows.values_list("staff_edited_fields", flat=True).afirst() or []
-            await rows.aupdate(
-                matched_at=None,  # الحي اتعرف دلوقتي، فيدخل المطابقة
-                **{field: value for field, value in details.items() if field not in edited},
-            )
+            # What an employee corrected stays, and what didn't change isn't written: the
+            # listing goes back to matching only when something matching reads moved, such
+            # as its district becoming known.
+            await asave_synced(Property, {"external_id": str(ad_id)}, details, create=False)
             self.stdout.write(f"    📎 #{ad_id} | تم تحديث التفاصيل النصية بنجاح.")
 
         except Exception as e:
@@ -664,7 +667,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR(
                     f"⚠️ الرد ليس JSON ({ct}): {resp.text[:150]!r}"
                 ))
-                self.last_problem = f"الرد مش JSON: {ct[:40]}"
+                self.last_problem = f"الرد ليس JSON: {ct[:40]}"
                 return None
             try:
                 body = resp.json()

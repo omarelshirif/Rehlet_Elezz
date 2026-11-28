@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
+import EmployeeFilePicker from "@/components/EmployeeFilePicker";
 import type { StaffPropertyImage } from "@/lib/types";
 
 interface Props {
@@ -26,12 +27,12 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
   const [error, setError] = useState("");
   const endpoint = `/api/employee/properties/${propertyId}/images`;
 
-  const add = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const add = async (files: File[]) => {
+    if (files.length === 0) return;
     setBusy(true);
     setError("");
     const form = new FormData();
-    Array.from(files).forEach((file) => form.append("images", file));
+    files.forEach((file) => form.append("images", file));
     try {
       const res = await fetch(endpoint, { method: "POST", body: form });
       const data = await res.json().catch(() => null);
@@ -118,7 +119,7 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
                 type="button"
                 disabled={busy}
                 onClick={() => remove(image.id)}
-                className="absolute top-2 left-2 bg-red-600 text-white text-xs font-medium rounded-lg px-2 py-1 disabled:opacity-50"
+                className="absolute top-2 end-2 bg-red-600 text-white text-xs font-medium rounded-lg px-2 py-1 disabled:opacity-50"
               >
                 حذف
               </button>
@@ -129,17 +130,13 @@ export default function PropertyImagesEditor({ propertyId, initialImages }: Prop
       <label htmlFor="add-images" className="block text-sm font-medium text-slate-600 mb-1">
         إضافة صور
       </label>
-      <input
+      <EmployeeFilePicker
         id="add-images"
-        type="file"
         accept="image/jpeg,image/png,image/webp"
-        multiple
+        buttonLabel="اختيار الصور"
+        note={busy ? "جارِ الرفع…" : "تُرفع فور اختيارها"}
         disabled={busy}
-        onChange={(e) => {
-          void add(e.target.files);
-          e.target.value = "";
-        }}
-        className="field w-full"
+        onPick={(files) => void add(files)}
       />
       <p className="text-xs text-slate-500 font-normal mt-1">
         حتى 20 صورة، وبحد أقصى 10 ميجا للصورة (JPG أو PNG أو WEBP)

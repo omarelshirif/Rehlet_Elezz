@@ -14,6 +14,18 @@ export interface SyncTaskStatus {
   last_finished_at: string | null;
   last_success_at: string | null;
   last_message: string;
+  /** Owed by the cycle now running and not started yet; absent from an older API. */
+  waiting?: boolean;
+}
+
+/** What the background scheduler of the running platform is really doing. */
+export interface SyncScheduler {
+  /** Whether its loop went round in the last five minutes. */
+  alive: boolean;
+  next_cycle_at: string | null;
+  /** The last pass that worked out matches for what was waiting, and whether it finished. */
+  last_match_pass_at: string | null;
+  last_match_pass_ok: boolean | null;
 }
 
 /** What the panel may know about a source's account key: that there is one, never what it is. */
@@ -51,6 +63,8 @@ export interface SyncStatus {
   keys: SourceKeyStatus[];
   phone_pulls: PhonePullStatus[];
   pending_matches: number;
+  /** Absent from an older API: the panel then says only what the setting is. */
+  scheduler?: SyncScheduler;
 }
 
 export interface SyncCity {
@@ -95,6 +109,12 @@ export function isManualTask(task: string): task is ManualTask {
   return (MANUAL_TASKS as readonly string[]).includes(task);
 }
 
+/** A command's last line as the panel shows it: sources of the text decorate it with emoji,
+ * which say nothing in a table of results. */
+export function plainMessage(message: string): string {
+  return message.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "").replace(/\s+/g, " ").trim();
+}
+
 const RELATIVE = new Intl.RelativeTimeFormat("ar-u-nu-latn", { numeric: "always" });
 const ABSOLUTE = new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
   day: "numeric",
@@ -113,6 +133,14 @@ export function timeAgo(value: string | null, now: number): string {
   if (minutes < 60) return RELATIVE.format(-minutes, "minute");
   if (minutes < 24 * 60) return RELATIVE.format(-Math.round(minutes / 60), "hour");
   return ABSOLUTE.format(then);
+}
+
+/** "خلال 12 دقيقة" for a moment still to come; empty once it has passed or when there is none. */
+export function timeUntil(value: string | null, now: number): string {
+  if (!value) return "";
+  const minutes = Math.round((new Date(value).getTime() - now) / 60_000);
+  if (minutes < 1) return "";
+  return minutes < 60 ? RELATIVE.format(minutes, "minute") : RELATIVE.format(Math.round(minutes / 60), "hour");
 }
 
 export function exactTime(value: string | null): string {

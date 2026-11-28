@@ -17,6 +17,7 @@ class AccountCase(APITestCase):
         self.listing = Property.objects.create(
             title='شقة', external_id='1', city='الرياض', district='الملقا',
             purpose='للبيع', property_type='شقة', advertiser_name='مالك سري', advertiser_phone='0500000001',
+            image_count=1,  # the site, and a visitor's own matches, show listings that have photos
         )
 
     def _request_payload(self, **overrides):
@@ -54,10 +55,11 @@ class FavoriteTests(AccountCase):
         self.client.delete(f'/api/me/favorites/{self.listing.id}/')
         self.assertEqual(Favorite.objects.count(), 1)
 
-    def test_an_ended_listing_leaves_the_list_and_cannot_be_added(self):
+    def test_an_ended_listing_stays_marked_as_ended_and_cannot_be_added(self):
         Favorite.objects.create(user=self.user, property=self.listing)
         Property.objects.filter(id=self.listing.id).update(is_active=False)
-        self.assertEqual(self.client.get('/api/me/favorites/').data['count'], 0)
+        rows = self.client.get('/api/me/favorites/').data['results']
+        self.assertEqual([(row['id'], row['is_active']) for row in rows], [(self.listing.id, False)])
         self.assertEqual(self.client.post('/api/me/favorites/', {'property': self.listing.id}).status_code, 400)
 
 
@@ -223,7 +225,7 @@ class AccountListFilterTests(AccountCase):
         mine = PropertyRequest.objects.get(submitted_by=self.user)
         other = Property.objects.create(
             title='شقة 2', external_id='3', city='الرياض', district='الملقا', purpose='للبيع',
-            property_type='شقة', price_display='900,000',
+            property_type='شقة', price_display='900,000', image_count=1,
         )
         PropertyMatch.objects.update_or_create(request=mine, property=self.listing, defaults={'match_score': 90})
         PropertyMatch.objects.update_or_create(request=mine, property=other, defaults={'match_score': 90})

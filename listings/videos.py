@@ -19,5 +19,5 @@ def video_problem(name: str, size: int, head: bytes) -> str | None:
     if size > MAX_VIDEO_BYTES:
         return f'حجم الفيديو "{name}" أكبر من {MAX_VIDEO_BYTES // (1024 * 1024)} ميجا.'
     if not looks_like_video(head):
-        return f'الملف "{name}" مش فيديو سليم.'
+        return f'الملف "{name}" ليس فيديو سليمًا.'
     return None

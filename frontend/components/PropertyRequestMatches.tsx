@@ -7,18 +7,28 @@ import SourceDate, { SeriousBadge } from "@/components/SourceDate";
 import WhatsappSendButton from "@/components/WhatsappSendButton";
 import type { PropertyDetail, PropertyMatchesResponse } from "@/lib/types";
 import CustomerLink from "@/components/CustomerLink";
+import EmployeePhoneLinks from "@/components/EmployeePhoneLinks";
+import EmployeeRequestBudget from "@/components/EmployeeRequestBudget";
+import EmployeeWhatsappState from "@/components/EmployeeWhatsappState";
+import type { WhatsappLinkStatus } from "@/lib/api-server";
 
 /** The open requests this listing fits, to send it to each customer from here. */
 export default function PropertyRequestMatches({
   property,
   data,
+  whatsapp,
 }: {
   property: PropertyDetail;
   data: PropertyMatchesResponse;
+  /** Whether the platform's WhatsApp window can send, said once above the send buttons. */
+  whatsapp: WhatsappLinkStatus;
 }) {
   const ended = property.is_active === false;
   const media = { images: property.images, videos: property.videos ?? [] };
   const hasMedia = media.images.length > 0 || media.videos.length > 0;
+  // The request's page lists one kind of listing at a time: it opens on this listing's kind,
+  // so the listing the employee came from is among what it shows.
+  const kindQuery = property.listing_kind === "ad" ? "" : `?kind=${property.listing_kind}`;
   return (
     // Every send button below copies what's chosen in the photo box at the top.
     <MediaSelectionProvider images={media.images} videos={media.videos}>
@@ -40,6 +50,10 @@ export default function PropertyRequestMatches({
           </p>
         )}
 
+        {!ended && data.matches.some((match) => match.whatsapp_link) && (
+          <EmployeeWhatsappState status={whatsapp} className="mb-3" />
+        )}
+
         {!ended && hasMedia && data.matches.length > 0 && (
           <div className="mb-4 max-w-md">
             <PropertyImagesCopy images={media.images} videos={media.videos} />
@@ -53,7 +67,7 @@ export default function PropertyRequestMatches({
                 <th className="p-4">العميل</th>
                 <th className="p-4">الطلب</th>
                 <th className="p-4">تاريخ الطلب</th>
-                <th className="p-4">التطابق</th>
+                <th className="p-4">التوافق</th>
                 <th className="p-4">الحالة</th>
                 <th className="p-4"></th>
               </tr>
@@ -66,9 +80,7 @@ export default function PropertyRequestMatches({
                     <td className="p-4 font-medium text-slate-800">
                       <CustomerLink customer={req.customer} />
                       <div className="text-xs text-slate-500 font-normal">
-                        <span dir="ltr">
-                          {req.customer?.phone || "الرقم غير متاح"}
-                        </span>
+                        {req.customer?.phone ? <EmployeePhoneLinks phone={req.customer.phone} /> : "الرقم غير متاح"}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1">
                         <CustomerIdentityBadge
@@ -91,7 +103,7 @@ export default function PropertyRequestMatches({
                       </div>
                       {req.price_display && (
                         <div className="text-xs text-slate-500 font-normal">
-                          {req.price_display}
+                          <EmployeeRequestBudget request={req} />
                         </div>
                       )}
                       {req.staff_notes && (
@@ -145,7 +157,7 @@ export default function PropertyRequestMatches({
                           </a>
                         )}
                         <Link
-                          href={`/employee/matches/${req.id}`}
+                          href={`/employee/matches/${req.id}${kindQuery}`}
                           className="btn btn-outline"
                         >
                           صفحة الطلب

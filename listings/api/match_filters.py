@@ -1,6 +1,5 @@
 """Filters for the smart matches list. Several can be on at once: a request has to pass every
 filter that's set, and any one of the values chosen within a filter."""
-import re
 from collections import Counter
 from datetime import date
 
@@ -9,17 +8,20 @@ from django.core.cache import cache
 from django.db.models import Count, Exists, OuterRef, Q, Value
 from django.db.models.functions import Coalesce, NullIf, TruncDate
 
-from listings.matcher import district_key, summary_fields, visible_match_q
+from listings.customers import reachable_q
+from listings.matcher import district_key, request_district_names, summary_fields, visible_match_q
 from listings.models import Customer, Property, PropertyMatch
 
-# Requests ask for several districts in one field, e.g. "الملقا - الياسمين".
-DISTRICT_SEPARATOR = re.compile(r"\s+-\s+|[،,]")
+from .type_categories import by_category
+
 IDENTITY_VALUES = {value for value, _ in Customer.IDENTITIES}
 REQUEST_CATEGORY = Coalesce(NullIf('property_category', Value('')), 'property_type')
 
 
 def districts_in(text):
-    return [name.strip() for name in DISTRICT_SEPARATOR.split(text or '') if name.strip()]
+    """The districts one field names, e.g. "الملقا - الياسمين": split the one way the matcher
+    splits them, so a filter never reads a request's districts differently from its matches."""
+    return request_district_names(text)
 
 
 def _choices(params, name):
@@ -89,6 +91,13 @@ def filter_match_list(queryset, params, prefix="", our_ids=None):
 
     if params.get('serious') == 'yes':
         queryset = queryset.filter(is_serious=True)
+    # Still open at its source, or ended there: the staff's list of requests keeps both.
+    if params.get('active') in ('yes', 'no'):
+        queryset = queryset.filter(is_active=params.get('active') == 'yes')
+    # Whether there is a number to send a match to.
+    if params.get('phone') in ('yes', 'no'):
+        reachable = reachable_q('customer__')
+        queryset = queryset.filter(reachable if params.get('phone') == 'yes' else ~reachable)
     # Our own requests: taken by staff, sent from the site or from WhatsApp, not read off a source.
     if params.get('own') == 'yes':
         queryset = queryset.filter(is_agency_request=True)
@@ -186,6 +195,11 @@ def request_form_options():
         cities = sorted({*districts, *SyncCity.objects.filter(is_selected=True).values_list('name', flat=True)})
         return {
             'property_types': [name for name, _ in types.most_common() if name],
+            # The same types under the ten broad kinds, for a menu shorter than seventy lines.
+            'type_categories': [
+                {'value': label, 'types': [name for name, _ in group.most_common() if name]}
+                for label, group in by_category(types)
+            ],
             'cities': [{'name': city, 'region': REGIONS.get(city, '')} for city in cities],
             'regions': sorted(set(REGIONS.values())),
             'districts': {city: one_spelling_each(names) for city, names in districts.items()},

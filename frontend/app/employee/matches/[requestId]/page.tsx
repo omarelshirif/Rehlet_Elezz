@@ -1,22 +1,16 @@
-import DeleteRequestButton from "@/components/DeleteRequestButton";
+import { cache } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { employeeFetch, ApiServerError } from "@/lib/api-server";
+import { employeeFetch, ApiServerError, getWhatsappStatus } from "@/lib/api-server";
 import type { RequestMatchesResponse } from "@/lib/types";
-import CustomerLink from "@/components/CustomerLink";
-import CustomerIdentityBadge from "@/components/CustomerIdentity";
-import CardPhotos from "@/components/CardPhotos";
-import CustomerPhoneEditor from "@/components/CustomerPhoneEditor";
-import { phoneSourceOf } from "@/lib/phone-source";
-import MatchStatusToggles from "@/components/MatchStatusToggles";
-import { MediaSelectionProvider } from "@/components/MediaSelection";
-import PropertyImagesCopy from "@/components/PropertyImagesCopy";
-import PropertyPrice from "@/components/PropertyPrice";
+import EmployeeMatchCard from "@/components/EmployeeMatchCard";
+import EmployeeParamSelect from "@/components/EmployeeParamSelect";
+import EmployeeRequestSummary from "@/components/EmployeeRequestSummary";
+import EmployeeWhatsappState from "@/components/EmployeeWhatsappState";
 import SortSelect from "@/components/SortSelect";
-import SourceDate, { SeriousBadge } from "@/components/SourceDate";
-import { hrefWith } from "@/lib/list-params";
-import WhatsappSendButton from "@/components/WhatsappSendButton";
-import MarketPriceNote from "@/components/MarketPriceNote";
+import WhatsappQueue from "@/components/WhatsappQueue";
+import { editRequestHref, hrefWith } from "@/lib/list-params";
 
 export const dynamic = "force-dynamic";
 
@@ -29,131 +23,142 @@ const SORT_OPTIONS = [
   { value: "-area", label: "المساحة: الأكبر أولًا" },
 ] as const;
 const DEFAULT_SORT = "-score";
-// Opened from the owners' or brokers' matches page, it shows only that kind of listing;
-// otherwise only public ads, as on the smart matches page.
+// The request's matches with each kind of listing are separate lists, as on the three match
+// pages: public ads when the address names no kind.
+const KIND_TABS = [
+  { kind: undefined, label: "العقارات" },
+  { kind: "owner", label: "عقارات الملاك" },
+  { kind: "broker", label: "عقارات الوسطاء" },
+] as const;
 const KIND_LABELS: Record<string, string> = { owner: "من عقارات الملاك", broker: "من عقارات الوسطاء" };
+// The match list each kind belongs to, to return to once the request is deleted.
+const MATCH_LISTS: Record<string, string> = {
+  "": "/employee/matches",
+  owner: "/employee/owner-matches",
+  broker: "/employee/broker-matches",
+};
 
-export default async function RequestMatchesPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ requestId: string }>;
-  searchParams: Promise<{ show?: string; sort?: string; kind?: string; ours?: string }>;
-}) {
-  const { requestId } = await params;
-  const { show, sort: sortParam, kind: kindParam, ours: oursParam } = await searchParams;
-  const kind = kindParam && kindParam in KIND_LABELS ? kindParam : undefined;
-  const showAll = show === "all";
-  const sort: string = SORT_OPTIONS.find((option) => option.value === sortParam)?.value ?? DEFAULT_SORT;
+type SearchParams = { show?: string; sort?: string; kind?: string; ours?: string; unsent?: string; district?: string };
+
+/** What the address asks for, with anything it can't mean left out. */
+function readView(sp: SearchParams) {
+  const kind = sp.kind && sp.kind in KIND_LABELS ? sp.kind : undefined;
+  const sort: string = SORT_OPTIONS.find((option) => option.value === sp.sort)?.value ?? DEFAULT_SORT;
   // Our own listings only; they're never owners' or brokers' listings, so not on those pages.
-  const oursOnly = oursParam === "yes" && !kind;
+  const oursOnly = sp.ours === "yes" && !kind;
+  return {
+    kind,
+    sort,
+    oursOnly,
+    showAll: sp.show === "all",
+    unsentOnly: sp.unsent === "1",
+    district: sp.district?.trim() || undefined,
+  };
+}
+
+// Asked once per page view, though both the tab's title and the page read it.
+const loadMatches = cache((requestId: string, query: string) =>
+  employeeFetch<RequestMatchesResponse>(`/employee/requests/${requestId}/matches/${query}`)
+);
+
+function matchesQuery(view: ReturnType<typeof readView>): string {
+  return hrefWith({
+    kind: view.kind,
+    show: view.showAll ? "all" : undefined,
+    ours: view.oursOnly ? "yes" : undefined,
+    sort: view.sort,
+  });
+}
+
+type PageProps = { params: Promise<{ requestId: string }>; searchParams: Promise<SearchParams> };
+
+export async function generateMetadata({ params, searchParams }: PageProps): Promise<Metadata> {
+  const { requestId } = await params;
+  try {
+    const data = await loadMatches(requestId, matchesQuery(readView(await searchParams)));
+    const name = data.property_request.customer?.name;
+    return { title: name ? `توافقات ${name}` : "توافقات الطلب" };
+  } catch {
+    // The page itself answers a missing request or an ended session.
+    return { title: "توافقات الطلب" };
+  }
+}
+
+export default async function RequestMatchesPage({ params, searchParams }: PageProps) {
+  const { requestId } = await params;
+  const view = readView(await searchParams);
+  const { kind, sort, oursOnly, showAll, unsentOnly } = view;
+  // What every link on the page keeps, the list's default sort left out of the address.
   const keep = {
     kind,
     show: showAll ? "all" : undefined,
     sort: sort === DEFAULT_SORT ? undefined : sort,
     ours: oursOnly ? "yes" : undefined,
+    unsent: unsentOnly ? "1" : undefined,
+    district: view.district,
   };
+  const pagePath = `/employee/matches/${requestId}`;
+  // Asked beside the matches, not after them: it is one line above the send buttons.
+  const whatsapp = getWhatsappStatus();
   let data: RequestMatchesResponse;
   try {
-    data = await employeeFetch<RequestMatchesResponse>(
-      `/employee/requests/${requestId}/matches/${hrefWith({ ...keep, sort })}`
-    );
+    data = await loadMatches(requestId, matchesQuery(view));
   } catch (err) {
     if (err instanceof ApiServerError && err.status === 404) notFound();
     throw err;
   }
 
   const req = data.property_request;
+  // Staff deleted it: its own page answers "not found" while its matches still open here.
+  const removed = req.hidden_by_staff === true;
+
+  // The page holds the best matches the server sends (up to 100): these two narrow what is
+  // shown of them, without another trip to the server.
+  const districts = new Map<string, number>();
+  for (const match of data.matches) {
+    const name = match.property.district?.trim();
+    if (name) districts.set(name, (districts.get(name) ?? 0) + 1);
+  }
+  const district = view.district && districts.has(view.district) ? view.district : undefined;
+  const shown = data.matches.filter(
+    (match) => (!unsentOnly || !match.is_sent_to_customer) && (!district || match.property.district?.trim() === district)
+  );
+  const sentCount = data.matches.filter((match) => match.is_sent_to_customer).length;
+  const narrowed = shown.length < data.matches.length;
+
+  // What can go to the customer together: not sent yet, still up, and a number to send to.
+  const unsent = removed
+    ? []
+    : shown.filter(
+        (match) => !match.is_sent_to_customer && match.property.is_active !== false && match.whatsapp_link
+      );
+
   return (
     <div className="container mx-auto px-4 py-10">
-      <div className="card mb-6 p-6">
-        <h1 className="page-title mb-1">
-          طلب: <CustomerLink customer={req.customer} className="underline underline-offset-4 hover:text-gold-deep" />
-        </h1>
-        <div className="text-slate-500 font-normal">
-          {req.customer ? (
-            <CustomerPhoneEditor
-              customerId={req.customer.id}
-              initialPhone={req.customer.phone}
-              pullFromRequestId={phoneSourceOf(req.link) ? req.id : undefined}
-              pullSource={phoneSourceOf(req.link)}
-            />
-          ) : (
-            "الرقم غير متاح"
-          )}
-          {req.link?.startsWith("http") && (
-            <a
-              href={req.link}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-navy font-medium underline ms-2"
-            >
-              {req.link.includes("dealapp.sa") ? "فتح الطلب على ديل أب" : "فتح رابط الطلب"}
-            </a>
-          )}
-          <Link href={`/employee/requests/${req.id}/edit`} className="text-navy font-medium underline ms-3">
-            تعديل الطلب
+      <EmployeeRequestSummary
+        request={req}
+        editHref={editRequestHref(req.id, `${pagePath}${hrefWith(keep).replace(/^\?$/, "")}`)}
+        afterDelete={MATCH_LISTS[kind ?? ""] ?? "/employee/matches"}
+      />
+
+      {/* Opened from an owner's or broker's listing, the page shows that kind; the tabs reach the other two. */}
+      <div className="flex flex-wrap gap-3 mb-4">
+        {KIND_TABS.map((tab) => (
+          <Link
+            key={tab.label}
+            href={`${pagePath}${hrefWith({ kind: tab.kind }).replace(/^\?$/, "")}`}
+            aria-current={tab.kind === kind ? "page" : undefined}
+            className={`tab ${tab.kind === kind ? "is-on" : ""}`}
+          >
+            التوافقات مع {tab.label}
           </Link>
-          <span className="ms-3">
-            <DeleteRequestButton
-              requestId={req.id}
-              permanent={!req.external_id}
-              afterDelete="/employee/matches"
-              className="text-red-600 font-medium underline whitespace-nowrap"
-            />
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 mt-4 text-sm font-medium">
-          <CustomerIdentityBadge identity={req.customer?.identity} />
-          {req.is_serious && <SeriousBadge />}
-          <span className="bg-slate-100 rounded-full px-3 py-1">
-            {req.request_type}
-          </span>
-          <span className="bg-slate-100 rounded-full px-3 py-1">
-            تاريخ الطلب: <SourceDate date={req.requested_at} addedAt={req.created_at} />
-          </span>
-          <span className="bg-slate-100 rounded-full px-3 py-1">
-            {req.property_category || req.property_type}
-          </span>
-          <span className="bg-slate-100 rounded-full px-3 py-1">
-            {[req.district, req.city].filter(Boolean).join(" - ")}
-          </span>
-          {req.price_display && (
-            <span className="bg-slate-100 rounded-full px-3 py-1">
-              {req.price_display}
-            </span>
-          )}
-          {req.area && <span className="bg-slate-100 rounded-full px-3 py-1">المساحة: {req.area}</span>}
-          {req.min_rooms != null && <span className="bg-slate-100 rounded-full px-3 py-1">غرف: {req.min_rooms}+</span>}
-          {req.min_bathrooms != null && (
-            <span className="bg-slate-100 rounded-full px-3 py-1">دورات مياه: {req.min_bathrooms}+</span>
-          )}
-          {req.min_livings != null && <span className="bg-slate-100 rounded-full px-3 py-1">صالات: {req.min_livings}+</span>}
-          {req.prefers_new && <span className="bg-slate-100 rounded-full px-3 py-1">يفضّل عقارًا جديدًا</span>}
-        </div>
-        {req.customer_note && (
-          <div className="mt-4 rounded-lg bg-slate-100 px-4 py-3 text-sm">
-            <span className="font-bold text-navy">ملاحظة العميل في الطلب</span>
-            <p className="mt-1 whitespace-pre-line font-normal text-slate-700">{req.customer_note}</p>
-          </div>
-        )}
-        {req.staff_notes && (
-          <div className="mt-4 rounded-lg bg-gold/10 px-4 py-3 text-sm">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="font-bold text-gold-deep">ملاحظات</span>
-              <Link href={`/employee/requests/${req.id}/edit`} className="text-xs font-medium text-navy underline">
-                تعديل
-              </Link>
-            </div>
-            <p className="whitespace-pre-line font-normal text-slate-700">{req.staff_notes}</p>
-          </div>
-        )}
+        ))}
       </div>
 
       <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
         <h2 className="text-xl font-bold text-navy">
           العقارات المتوافقة {kind && KIND_LABELS[kind]}
-          {oursOnly && " من عقاراتنا"} ({data.total_matches})
+          {oursOnly && " من عقاراتنا"} ({data.total_matches.toLocaleString("en-US")})
           {data.total_matches > data.matches.length && (
             <span className="text-sm font-medium text-slate-500">
               {" "}
@@ -166,23 +171,58 @@ export default async function RequestMatchesPage({
         <div className="flex items-center gap-2 flex-wrap">
           {!kind && (oursOnly || (data.our_matches ?? 0) > 0) && (
             <Link
-              href={`/employee/matches/${requestId}${hrefWith({ ...keep, ours: oursOnly ? undefined : "yes" })}`}
+              href={`${pagePath}${hrefWith({ ...keep, ours: oursOnly ? undefined : "yes" })}`}
               aria-pressed={oursOnly}
               className={`chip ${oursOnly ? "is-on" : ""}`}
             >
               عقاراتنا فقط ({data.our_matches ?? 0})
             </Link>
           )}
+          {(unsentOnly || sentCount > 0) && (
+            <Link
+              href={`${pagePath}${hrefWith({ ...keep, unsent: unsentOnly ? undefined : "1" }).replace(/^\?$/, "")}`}
+              aria-pressed={unsentOnly}
+              className={`chip ${unsentOnly ? "is-on" : ""}`}
+            >
+              إخفاء ما أُرسل ({sentCount})
+            </Link>
+          )}
+          {districts.size > 1 && (
+            <EmployeeParamSelect
+              name="district"
+              label="الحي"
+              value={district ?? ""}
+              keep={keep}
+              options={[
+                { value: "", label: "كل الأحياء" },
+                ...[...districts.entries()]
+                  .sort((first, second) => second[1] - first[1])
+                  .map(([name, count]) => ({ value: name, label: `${name} (${count})` })),
+              ]}
+            />
+          )}
           {data.matches.length > 1 && <SortSelect options={SORT_OPTIONS} sort={sort} keep={keep} />}
         </div>
       </div>
+      {narrowed && (
+        <p className="text-sm font-normal text-slate-500 mb-4">
+          المعروض {shown.length} من {data.matches.length}
+          {data.total_matches > data.matches.length && " (الفلترة هنا على ما حُمّل في الصفحة فقط)"}.{" "}
+          <Link
+            href={`${pagePath}${hrefWith({ ...keep, unsent: undefined, district: undefined }).replace(/^\?$/, "")}`}
+            className="text-navy font-medium underline"
+          >
+            عرض الكل
+          </Link>
+        </p>
+      )}
       {data.hidden_matches > 0 && (
         <p className="text-sm font-normal text-slate-500 mb-4">
           {showAll
             ? `يشمل ${data.hidden_matches} توافق مخفي عادةً لأنه ضعيف أو عقاره بدون صور تُعرض ولا فيديو (غير الأراضي). `
             : `تم إخفاء ${data.hidden_matches} توافق ضعيف أو عقاره بدون صور تُعرض ولا فيديو (غير الأراضي). `}
           <Link
-            href={`/employee/matches/${requestId}${hrefWith({ ...keep, show: showAll ? undefined : "all" })}`}
+            href={`${pagePath}${hrefWith({ ...keep, show: showAll ? undefined : "all" })}`}
             className="text-navy font-medium underline"
           >
             {showAll ? "إخفاؤها" : "عرض الكل"}
@@ -190,123 +230,40 @@ export default async function RequestMatchesPage({
         </p>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {data.matches.map((match) => (
-          <div
-            key={match.id}
-            className="card overflow-hidden flex flex-col"
-          >
-            <div className="relative w-full aspect-[4/3] bg-slate-200">
-              {match.property.main_image || (match.property_videos?.length ?? 0) > 0 ? (
-                <CardPhotos
-                  images={match.property_images}
-                  videos={match.property_videos}
-                  mainImage={match.property.main_image}
-                  title={match.property.title}
-                  sizes="(max-width: 768px) 100vw, 33vw"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500 font-medium">
-                  لا توجد صورة
-                </div>
-              )}
-              <span className="badge badge-navy absolute top-3 right-3 px-3 py-1">
-                توافق {Math.round(match.match_score)}%
-              </span>
-              {match.property.is_agency_property && (
-                <span className="badge badge-gold absolute top-3 left-3 px-3 py-1">
-                  من عقاراتنا
-                </span>
-              )}
-            </div>
-            <div className="p-4 flex flex-col gap-2 flex-1">
-              <h3 className="font-bold text-slate-900 line-clamp-1">
-                {match.property.title}
-              </h3>
-              {(match.property.listing_kind === "owner" || match.property.listing_kind === "broker") && (
-                <span className="badge badge-gold-soft self-start py-1">
-                  {match.property.listing_kind === "owner"
-                    ? "عقار مالك"
-                    : `عقار وسيط${match.property.commission_share ? ` · ${match.property.commission_share}% من السعي` : ""}`}
-                </span>
-              )}
-              {match.property.is_active === false && (
-                <span className="badge badge-danger self-start py-1">
-                  انتهى الإعلان عند المصدر
-                </span>
-              )}
-              <p className="text-sm text-slate-500 font-normal">
-                {[match.property.district, match.property.city]
-                  .filter(Boolean)
-                  .join(" - ")}
-              </p>
-              <p className="text-xs text-slate-500 font-normal">
-                تاريخ العرض:{" "}
-                <SourceDate date={match.property.listed_at} addedAt={match.property.created_at} />
-              </p>
-              <p className="text-navy font-bold">
-                <PropertyPrice price={match.property.price_display} period={match.property.price_period} />
-              </p>
-              <MarketPriceNote market={match.market} />
-
-              <div className="flex flex-wrap gap-2 text-xs font-medium">
-                <span className="bg-slate-100 text-slate-600 rounded-full px-2 py-1">
-                  {match.price_fit}
-                </span>
-                <span className="bg-slate-100 text-slate-600 rounded-full px-2 py-1">
-                  {match.area_fit}
-                </span>
-              </div>
-
-              <MatchStatusToggles
-                // Starts over when the send button marks the match as sent.
-                key={String(match.is_sent_to_customer)}
-                matchId={match.id}
-                isHandled={match.is_handled}
-                isSentToCustomer={match.is_sent_to_customer}
-                sentAt={match.sent_at}
-                sentByName={match.sent_by_name}
-              />
-
-              <div className="mt-auto pt-3 flex flex-col gap-2">
-                <Link
-                  href={`/employee/properties/${match.property.id}`}
-                  className="btn btn-outline"
-                >
-                  عرض العقار
-                </Link>
-                {/* The send button copies whatever is chosen in the photo box above it. */}
-                <MediaSelectionProvider images={match.property_images} videos={match.property_videos}>
-                  {match.property.is_active !== false &&
-                    match.whatsapp_link &&
-                    (match.property_images.length > 0 || (match.property_videos?.length ?? 0) > 0) && (
-                    <PropertyImagesCopy images={match.property_images} videos={match.property_videos} />
-                  )}
-                  {match.property.is_active !== false && match.whatsapp_link && (
-                    <WhatsappSendButton
-                      matchId={match.id}
-                      href={match.whatsapp_link}
-                      alreadySent={match.is_sent_to_customer}
-                    />
-                  )}
-                </MediaSelectionProvider>
-                {match.property.is_active !== false && !match.whatsapp_link && req.link && (
-                  <a
-                    href={req.link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-primary"
-                  >
-                    {req.link.includes("haraj.com.sa") ? "التواصل عبر حراج" : req.link.includes("dealapp.sa") ? "التواصل عبر ديل أب" : "فتح رابط الطلب"}
-                  </a>
-                )}
-              </div>
-            </div>
+      {unsent.length > 1 && (
+        <details className="mb-6">
+          <summary className="chip cursor-pointer">
+            إرسال عدة عقارات في رسالة واحدة ({unsent.length} لم تُرسل)
+          </summary>
+          <div className="mt-3">
+            <WhatsappQueue
+              // Starts over when the list of what is still unsent changes.
+              key={unsent.map((match) => match.id).join("-")}
+              combineForRequestId={req.id}
+              items={unsent.map((match) => ({
+                matchId: match.id,
+                title: match.property.title,
+                score: match.match_score,
+                href: match.whatsapp_link ?? "",
+                images: match.property_images,
+                videos: match.property_videos,
+              }))}
+            />
           </div>
+        </details>
+      )}
+
+      {!removed && shown.some((match) => match.whatsapp_link) && (
+        <EmployeeWhatsappState status={await whatsapp} className="mb-4" />
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {shown.map((match) => (
+          <EmployeeMatchCard key={match.id} match={match} requestLink={req.link} canSend={!removed} />
         ))}
-        {data.matches.length === 0 && (
+        {shown.length === 0 && (
           <div className="col-span-full text-center text-slate-500 font-medium py-16">
-            لا توجد عقارات متوافقة مع هذا الطلب حالياً
+            {narrowed ? "لا توجد عقارات بهذه الفلترة" : "لا توجد عقارات متوافقة مع هذا الطلب حالياً"}
           </div>
         )}
       </div>

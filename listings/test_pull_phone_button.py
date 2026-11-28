@@ -71,7 +71,7 @@ class PullPhoneButtonTests(APITestCase):
     def test_an_unreachable_or_hidden_number_is_reported(self):
         self.assertEqual(self._post(page=httpx.ConnectError("x")).data["detail"], "تعذر الاتصال بديل أب")
         hidden = reply(200, {"data": {"phone": "0"}})
-        self.assertEqual(self._post(contact=hidden).data["detail"], "ديل أب لم يرجّع رقمًا صالحًا")
+        self.assertEqual(self._post(contact=hidden).data["detail"], "لم يُعِد ديل أب رقمًا صالحًا")
 
     def test_a_number_already_on_file_joins_the_request_to_that_customer(self):
         saad = Customer.objects.create(name="سعد", phone="0562354842")
@@ -81,11 +81,18 @@ class PullPhoneButtonTests(APITestCase):
         self.assertEqual(self.item.customer_id, saad.pk)
         self.assertFalse(Customer.objects.filter(pk=self.customer.pk).exists())
 
-    def test_a_number_on_another_dealapp_customer_is_not_saved(self):
-        Customer.objects.create(name="سعد", phone="0562354842", external_id="another-account")
+    def test_a_number_on_another_dealapp_customer_reaches_this_one_too(self):
+        saad = Customer.objects.create(name="سعد", phone="0562354842", external_id="another-account")
         response = self._post()
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("سعد", response.data["detail"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"phone": "+966562354842", "same_as": {"id": saad.id, "name": "سعد"}})
+        # Each source looks its own account up again, so the two stay apart, joined by a mark.
+        self.customer.refresh_from_db()
+        self.assertEqual((self.customer.phone, self.customer.same_as), (None, saad))
+        self.assertEqual(self.customer.reachable_phone, "+966562354842")
+        # Asked for once: the number is known from now on.
+        self.assertEqual(self._post().data, {"phone": "+966562354842"})
+        self.get.assert_not_called()
 
     def test_only_dealapp_requests_have_a_number_to_ask_for(self):
         PropertyRequest.objects.filter(pk=self.item.pk).update(external_id=None)

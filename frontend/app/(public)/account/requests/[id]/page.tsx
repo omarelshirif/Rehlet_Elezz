@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Pagination from "@/components/Pagination";
@@ -7,6 +8,7 @@ import type { MyRequest, Paginated, PropertyFilterChoices, PropertyListItem } fr
 import PropertyFilters from "@/components/PropertyFilters";
 import { pickPropertyFilters } from "@/lib/property-filters";
 
+export const metadata: Metadata = { title: "العقارات المناسبة لطلبي" };
 export const dynamic = "force-dynamic";
 
 export default async function MyRequestMatchesPage({
@@ -17,6 +19,8 @@ export default async function MyRequestMatchesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
+  // Anything but a number is not a request, and must not reach the API as part of its address.
+  if (!/^\d+$/.test(id)) notFound();
   const sp = await searchParams;
   const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
   const filters = pickPropertyFilters(sp);

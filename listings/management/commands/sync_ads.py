@@ -252,12 +252,13 @@ from django.utils import timezone
 from listings.listing_kind import kind_offered
 from listings.maps import dealapp_location
 from listings.models import Property, PropertyImage, SyncProgress
-from listings.phones import normalize_phone
+from listings.phones import is_under_review, normalize_phone
 from listings.photo_files import is_photo
 from listings.sync_runner import (
-    LOOKBACK, describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
+    LOOKBACK, asave_synced, checkpoint_may_move, describe_item_errors, error_kind, failed_items_ending,
+    parse_api_datetime, price_change_note, recent_cutoff, result_line, source_datetime,
 )
-from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
+from listings.source_keys import DEALAPP as DEALAPP_KEY, expiry, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, same_city, selected_cities
 
 USER_AGENTS = [
@@ -287,6 +288,38 @@ def get_random_headers(token: str) -> dict:
 
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 SERVER_ERRORS = {500, 502, 503, 504}
+
+# What a refusal from DealApp means. It answers 403 for three different things, and each asks
+# for something else: a new key, patience, or nothing at all.
+KEY_REFUSED, UNDER_REVIEW, DEPTH_LIMIT, VIEW_LIMIT = "key", "review", "depth", "views"
+# DealApp refuses a list's pages from about the 45th, whatever the account.
+DEPTH_LIMIT_FROM_PAGE = 40
+REFUSAL_NOTES = {
+    KEY_REFUSED: "توكن ديل أب انتهت صلاحيته أو غير صحيح، احفظ مفتاحًا جديدًا من صفحة المزامنة",
+    UNDER_REVIEW: "حساب ديل أب تحت المراجعة، تواصل مع خدمة عملاء ديل أب",
+    # Nobody outside DealApp can tell a view limit from a key it withdrew early: the note says
+    # what to do if it turns out to be the second.
+    VIEW_LIMIT: "ديل أب رفض الطلب (403: حد المشاهدات على الأرجح ويزول وحده، وإن تكرر في كل دورة فاحفظ مفتاحًا جديدًا)",
+}
+# This many ad pages refused one after another is the account's view limit, not the ads.
+DETAIL_REFUSALS_BEFORE_STOP = 3
+# A list page already gets LIST_PAGE_TRIES tries: this many pages lost in a row and the
+# connection or the site is down, so the city stops instead of trying a hundred pages.
+FAILED_PAGES_BEFORE_STOP = 2
+
+
+def dealapp_refusal(response, token, page=1):
+    """Which of the things a 401 or 403 from DealApp means. A 401 is the key. A 403 is the key
+    only when the key's own date has passed; the account under review says so in its answer;
+    far down a list it is the depth limit; anything else is the view limit, which lifts by itself."""
+    if response.status_code == 401:
+        return KEY_REFUSED
+    if is_under_review(response):
+        return UNDER_REVIEW
+    expires_at = expiry(token)
+    if expires_at and expires_at <= timezone.now():
+        return KEY_REFUSED
+    return DEPTH_LIMIT if page >= DEPTH_LIMIT_FROM_PAGE else VIEW_LIMIT
 # DealApp's servers sometimes fail about half the calls for hours at a time (out of memory), so a
 # page gets five tries: with three, a run of a dozen pages almost always hit one that failed them all.
 LIST_PAGE_TRIES = 5
@@ -351,7 +384,12 @@ class Command(BaseCommand):
     # التوكن الفعلي الخاص بك المنسوخ من السيرفر
     TOKEN = None
     key_refused = False
-    
+    # Set afresh for each city by handle(): the ads that failed, where a refusal cut the
+    # list short, and whether the refusal was of the account rather than of the city.
+    failed_ids = frozenset()
+    cut_short = None
+    account_refused = False
+
     PURPOSE_MAP = {"BUY": "للبيع", "SALE": "للبيع", "RENT": "للإيجار"}
     RENT_PERIODS = {"DAILY": "daily", "MONTHLY": "monthly", "ANNUALLY": "annual"}
     # The city being pulled; handle() sets it for each chosen city in turn.
@@ -377,14 +415,19 @@ class Command(BaseCommand):
         limit = options.get("limit")
         self.failure = None
         self.item_errors = Counter()
+        self.account_refused = False
         cities = selected_cities(DEALAPP)
         if not cities:
             self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
             return
         totals = Counter()
+        failures = []
         for city in cities:
             self.city = city
+            self.failure = None
             self.item_errors = Counter()
+            self.failed_ids = frozenset()
+            self.cut_short = None
             started = timezone.now()
             progress = progress_for("ads", city)
             counts = asyncio.run(self.fetch_and_sync_ads(
@@ -396,20 +439,36 @@ class Command(BaseCommand):
             if self.key_refused:
                 mark_refused(DEALAPP_KEY)
             if self.failure:
-                raise CommandError(f"{city.name}: {self.final_failure()}")
+                failures.append(f"{city.name}: {self.final_failure()}")
+                # A refused key, a review or a view limit is the account's, so the next city
+                # would only be refused too. Anything else is this city's own trouble.
+                if self.account_refused:
+                    break
+                continue
+            # A try with --limit reads only part of the list, so it counts nothing against an item.
+            may_move = limit is None and checkpoint_may_move(
+                "ads", city, self.failed_ids, sum(self.item_errors.values()),
+            )
             if self.item_errors:
                 self.stdout.write(self.style.WARNING(
-                    f"⚠️ {city.name}: {self._item_errors_note()}، "
-                    "وسيُعاد فحصها في التشغيل التالي."
+                    f"⚠️ {city.name}: {self._item_errors_note()}، {failed_items_ending(may_move)}"
                 ))
                 totals["failed"] += sum(self.item_errors.values())
-            elif limit is None:
+            if self.cut_short:
+                # Ads past the cut were not read: the next run starts from the same point again.
+                self.stdout.write(self.style.WARNING(
+                    f"⚠️ {city.name}: مقطوع عند الصفحة {self.cut_short} ({REFUSAL_NOTES[VIEW_LIMIT]})، ولم تتحرك نقطة التقدم."
+                ))
+                totals["cut"] += 1
+            elif may_move:
                 SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
-        if len(cities) > 1:
-            failed = f" | فشل: {totals['failed']}" if totals["failed"] else ""
-            self.stdout.write(self.style.SUCCESS(
-                f"🎉 اكتملت مزامنة {len(cities)} مدن! محفوظ: {totals['saved']} | محدّث: {totals['updated']}{failed}"
-            ))
+        if failures:
+            raise CommandError(" | ".join(failures))
+        self.stdout.write(self.style.SUCCESS(result_line(
+            "إعلانات ديل أب", f"جديد {totals['saved']}", f"محدّث {totals['updated']}",
+            totals["failed"] and f"فشل {totals['failed']}",
+            totals["cut"] and f"مدن توقفت قراءتها قبل آخرها {totals['cut']}",
+        )))
 
     async def fetch_and_sync_ads(self, cutoff, oldest_created, limit=None):
         """Pulls the city's ads and returns how many were new and how many updated."""
@@ -422,6 +481,8 @@ class Command(BaseCommand):
         current_page = 1
         total_pages = 100  # سقف المزامنة للوصول لـ 1000 طلب (10 إعلانات لكل صفحة)
         limit_reached = False
+        failed_pages = 0
+        refused_details = 0
 
         if limit is not None:
             self.stdout.write(self.style.SUCCESS(f"🚀 بدء سحب البيانات (حد أقصى: {limit} إعلان)..."))
@@ -450,21 +511,26 @@ class Command(BaseCommand):
                 try:
                     resp, data = await fetch_list_page(client, list_url, params, headers)
                     
-                    if resp.status_code == 401:
-                        self.failure = "توكن ديل أب انتهت صلاحيته أو غير صحيح، احفظ مفتاحًا جديدًا من صفحة المزامنة"
-                        self.key_refused = True
-                        break
-
-                    # ديل أب بيرفض الصفحات العميقة (حوالي 45)، وده أقصى المتاح مش عطل
-                    if resp.status_code == 403 and current_page > 1:
-                        self.stdout.write(self.style.WARNING(f"⛔ ديل أب لا يتيح أبعد من الصفحة {current_page - 1}."))
+                    if resp.status_code in (401, 403):
+                        refusal = dealapp_refusal(resp, self.TOKEN, current_page)
+                        if refusal == DEPTH_LIMIT:
+                            # ديل أب بيرفض الصفحات العميقة (حوالي 45)، وده أقصى المتاح مش عطل
+                            self.stdout.write(self.style.WARNING(f"⛔ ديل أب لا يتيح أبعد من الصفحة {current_page - 1}."))
+                        elif refusal == VIEW_LIMIT and current_page > 1:
+                            # Refused part-way: what is further down was not read this time.
+                            self.cut_short = current_page
+                        else:
+                            self.failure = REFUSAL_NOTES[refusal]
+                            self.key_refused = refusal == KEY_REFUSED
+                            self.account_refused = True
                         break
 
                     if resp.status_code != 200:
                         self.failure = f"خطأ في جلب الصفحة {current_page} من ديل أب - كود: {resp.status_code}"
                         break
+                    failed_pages = 0
 
-                    ads_list = data.get("data", []) if isinstance(data.get("data"), list) else data.get("data", {}).get("data", [])
+                    ads_list = data.get("data", []) if isinstance(data.get("data"), list) else (data.get("data") or {}).get("data", [])
                     
                     if not ads_list:
                         ads_list = data.get("ads", [])
@@ -510,15 +576,13 @@ class Command(BaseCommand):
                         try:
                             detail_resp = await fetch_detail(client, detail_url, headers)
                             if detail_resp.status_code == 200:
+                                refused_details = 0
                                 ad_details = detail_resp.json().get("data", {})
                                 if not ad_details:
                                     ad_details = item
 
                                 # 🏛️ تفكيك داتا الهيئة العامة للعقار الصحيحة بالكامل من regaRawData
                                 rega_data = ad_details.get("regaRawData") or {}
-                                rega_end_date = rega_data.get("endDate") or "غير محدد"
-                                rega_piece_number = rega_data.get("landNumber") or "غير محدد"
-                                rega_region = rega_data.get("location", {}).get("region") or "غير محدد"
 
                                 raw_price = ad_details.get("price", 0)
                                 price_val = f"{float(raw_price):,.0f}" if raw_price else "0"
@@ -527,19 +591,20 @@ class Command(BaseCommand):
                                 clean_area = float(raw_area) if raw_area else None
 
                                 # 💾 3. حفظ البيانات مباشرة في قاعدة بيانات الـ Django (Property Model)
-                                obj, created = await Property.objects.aupdate_or_create(
-                                    external_id=ad_id,
-                                    defaults={
+                                # DealApp sends null for a part it has nothing for, not an empty object.
+                                saved = await asave_synced(
+                                    Property, {"external_id": ad_id},
+                                    {
                                         'title':         ad_details.get("title", "عقار بدون عنوان"),
                                         # A flat filed under its building is saved as the flat it is.
                                         'property_type': kind_offered(
                                             ad_details.get("title"),
-                                            ad_details.get("propertyType", {}).get("propertyType_ar", ""),
+                                            (ad_details.get("propertyType") or {}).get("propertyType_ar", ""),
                                         ),
                                         'price_display': price_val,
                                         'area':          clean_area,
-                                        'city':          ad_details.get("city", {}).get("name_ar", ""),
-                                        'district':      ad_details.get("district", {}).get("name_ar", ""),
+                                        'city':          (ad_details.get("city") or {}).get("name_ar", ""),
+                                        'district':      (ad_details.get("district") or {}).get("name_ar", ""),
                                         'purpose':       self.PURPOSE_MAP.get(ad_details.get("purpose", ""), "غير محدد"),
                                         'link':          f"https://dealapp.sa/ar/ad-details/{ad_id}?page=1",
                                         'rent_period':   self.RENT_PERIODS.get(ad_details.get("rentType"), ""),
@@ -550,15 +615,19 @@ class Command(BaseCommand):
                                         **responsible_contact(rega_data),
                                         **listing_date(ad_details, item),
                                         **dealapp_location(ad_details, item),
-                                    }
+                                    },
                                 )
+                                obj, created = saved.row, saved.created
 
                                 if created:
                                     total_saved += 1
                                     self.stdout.write(self.style.SUCCESS(f"   🆕 [حفظ جديد] {ad_details.get('title')}"))
                                 else:
                                     total_updated += 1
-                                    self.stdout.write(self.style.WARNING(f"   🟡 [تحديث] {ad_details.get('title')}"))
+                                    state = "تحديث" if saved.changed else "كما هو"
+                                    self.stdout.write(self.style.WARNING(f"   🟡 [{state}] {ad_details.get('title')}"))
+                                    if "price_display" in saved.changed:
+                                        self.stdout.write(price_change_note(saved))
 
                                 # 📸 4. استخراج وتحميل مصفوفة الصور (media -> main & extra)
                                 media_data = ad_details.get("media", {})
@@ -603,9 +672,17 @@ class Command(BaseCommand):
 
                             elif detail_resp.status_code != 404:
                                 self.item_errors[f"HTTP {detail_resp.status_code}"] += 1
+                                self.failed_ids = self.failed_ids | {ad_id}
+                                # One ad may be forbidden by itself; several in a row is the view limit.
+                                refused_details = refused_details + 1 if detail_resp.status_code == 403 else 0
+                                if refused_details >= DETAIL_REFUSALS_BEFORE_STOP:
+                                    self.cut_short = current_page
+                                    limit_reached = True
+                                    break
                         except Exception as e:
                             self.stdout.write(self.style.ERROR(f"   ❌ خطأ داخل البلوك {ad_id}: {e}"))
                             self.item_errors[error_kind(e)] += 1
+                            self.failed_ids = self.failed_ids | {ad_id}
 
                     if limit_reached:
                         break
@@ -617,10 +694,14 @@ class Command(BaseCommand):
                 except Exception as page_err:
                     self.stdout.write(self.style.ERROR(f"💥 حدث خطأ رئيسي بالصفحة {current_page}: {page_err}"))
                     self.failure = self.failure or f"خطأ أثناء جلب الصفحة {current_page} من ديل أب ({type(page_err).__name__})"
+                    failed_pages += 1
+                    if failed_pages >= FAILED_PAGES_BEFORE_STOP:
+                        self.stdout.write(self.style.ERROR(f"🛑 {failed_pages} صفحات متتالية لم تصل، توقف سحب {self.city.name}."))
+                        break
                     await asyncio.sleep(10.0)
                     current_page += 1
 
         self.stdout.write(self.style.SUCCESS(
-            f"\n🎉 اكتملت المزامنة الضخمة! محفوظ في الديجانجو: {total_saved} | محدّث: {total_updated}"
+            result_line(self.city.name, f"جديد {total_saved}", f"محدّث {total_updated}")
         ))
         return {"saved": total_saved, "updated": total_updated}

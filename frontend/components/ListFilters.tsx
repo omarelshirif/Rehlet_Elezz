@@ -6,7 +6,7 @@ import FilterMenu from "@/components/FilterMenu";
 import { ChecklistPanel, DatePanel } from "@/components/FilterPanels";
 import { Spinner } from "@/components/PendingMark";
 import { formatDate } from "@/components/SourceDate";
-import { hrefWith } from "@/lib/list-params";
+import { queryOf } from "@/lib/list-params";
 import type { FilterOption } from "@/lib/types";
 
 export interface ListFilterMenu {
@@ -35,7 +35,7 @@ export default function ListFilters({ ariaLabel, menus, dateLabel, values }: Pro
 
   const apply = (changes: Record<string, string | undefined>) => {
     // Back to page 1: the old page number means different rows now.
-    const href = pathname + hrefWith({ ...values, ...changes, page: undefined });
+    const href = pathname + queryOf({ ...values, ...changes, page: undefined });
     startTransition(() => router.push(href, { scroll: false }));
   };
 

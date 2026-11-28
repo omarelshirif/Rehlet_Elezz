@@ -1,6 +1,12 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { hasSessionCookies, isStoredStaff } from "@/lib/api-server";
 import EmployeeNav from "@/components/EmployeeNav";
+
+// Each staff page names itself, so browser tabs and history tell them apart.
+export const metadata: Metadata = {
+  title: { template: "%s | لوحة الموظف", default: "لوحة الموظف" },
+};
 
 export default async function EmployeeLayout({
   children,

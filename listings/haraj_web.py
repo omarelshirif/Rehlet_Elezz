@@ -75,6 +75,8 @@ class ContactFailed(Exception):
 
     # Whether the contact button was pressed and Haraj answered, which Haraj records.
     pressed = False
+    # Whether the post's page opened and had no contact button: the post is gone from Haraj.
+    unavailable = False
 
 
 class NotSignedIn(ContactFailed):
@@ -82,6 +84,7 @@ class NotSignedIn(ContactFailed):
 
 
 SIGN_IN_FIRST = "سجّل دخول حراج في نافذة كروم التي فُتحت الآن على هذا الجهاز، ثم اضغط الزر مرة أخرى."
+POST_GONE = "المنشور غير متاح على حراج الآن (ربما حُذف)."
 
 
 def _contact(page, post_id):
@@ -98,7 +101,9 @@ def _contact(page, post_id):
         try:
             button.wait_for(state="visible", timeout=PAGE_SECONDS * 1000)
         except Exception:
-            raise ContactFailed("المنشور غير متاح على حراج الآن (ربما حُذف).") from None
+            gone = ContactFailed(POST_GONE)
+            gone.unavailable = True
+            raise gone from None
         # A person reads the post before reaching for the button.
         page.wait_for_timeout(random.randint(1500, 4000))
         button.click()
@@ -122,8 +127,8 @@ def _contact(page, post_id):
         if SIGN_IN_WORDS in said:
             raise NotSignedIn(SIGN_IN_FIRST)
         # Haraj's own words, unless they hold a number.
-        words = f"حراج لم يرجّع رقمًا: {said[:120]}" if said and not any(char.isdigit() for char in said) else ""
-        refused = ContactFailed(words or "حراج لم يرجّع رقمًا لهذا المنشور.")
+        words = f"لم يُعِد حراج رقمًا: {said[:120]}" if said and not any(char.isdigit() for char in said) else ""
+        refused = ContactFailed(words or "لم يُعِد حراج رقمًا لهذا المنشور.")
         refused.pressed = True
         raise refused
     finally:

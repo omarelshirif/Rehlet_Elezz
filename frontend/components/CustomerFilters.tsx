@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { identityLabel } from "@/components/CustomerIdentity";
+import EmployeeFilterChips from "@/components/EmployeeFilterChips";
 import FilterMenu from "@/components/FilterMenu";
 import { ChecklistPanel, DatePanel, RangePanel, type RangeChoice } from "@/components/FilterPanels";
 import { Spinner } from "@/components/PendingMark";
@@ -177,31 +178,7 @@ export default function CustomerFilters({ options, values, keep }: Props) {
         {pending && <Spinner className="text-navy ms-1" />}
       </div>
 
-      {chips.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {chips.map((chip) => (
-            <span
-              key={chip.key}
-              className="badge badge-gold-soft gap-1 py-1 ps-3 pe-1"
-            >
-              {chip.label}
-              <button
-                type="button"
-                onClick={chip.remove}
-                aria-label={`إزالة ${chip.label}`}
-                className="flex size-5 items-center justify-center rounded-full hover:bg-gold/30"
-              >
-                <svg viewBox="0 0 10 10" aria-hidden className="size-2.5">
-                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                </svg>
-              </button>
-            </span>
-          ))}
-          <button type="button" onClick={clearAll} className="text-xs font-bold text-slate-500 underline hover:text-navy">
-            مسح الكل
-          </button>
-        </div>
-      )}
+      <EmployeeFilterChips chips={chips} onClearAll={clearAll} />
     </section>
   );
 }

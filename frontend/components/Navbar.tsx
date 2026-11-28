@@ -1,68 +1,41 @@
-import Link from "next/link";
-import { cookies } from "next/headers";
+import { Suspense } from "react";
 import BrandLogo from "@/components/BrandLogo";
-import LogoutButton from "@/components/LogoutButton";
-import { hasSessionCookies, getStoredUsername } from "@/lib/api-server";
+import NavbarMenu from "@/components/NavbarMenu";
+import {
+  apiServerFetch,
+  ApiServerError,
+  getStoredUsername,
+  hasSessionCookies,
+  isStoredStaff,
+} from "@/lib/api-server";
 
-const LINK = "text-sm font-medium text-slate-600 hover:text-navy transition";
+/**
+ * The cookies outlive the session they were set for (a changed password, a refresh token past
+ * its week), so Django is asked who this is. Only its "not signed in" counts as signed out:
+ * while the service can't be reached, the name stays.
+ */
+async function isSignedIn(): Promise<boolean> {
+  if (!(await hasSessionCookies())) return false;
+  try {
+    await apiServerFetch("/me/");
+    return true;
+  } catch (err) {
+    return !(err instanceof ApiServerError && err.status === 401);
+  }
+}
 
 export default async function Navbar() {
-  const loggedIn = await hasSessionCookies();
-  const username = await getStoredUsername();
-  const cookieStore = await cookies();
-  const isStaff = cookieStore.get("is_staff")?.value === "true";
+  const signedIn = await isSignedIn();
+  const [username, isStaff] = signedIn ? await Promise.all([getStoredUsername(), isStoredStaff()]) : [null, false];
 
   return (
-    <nav className="bg-white border-b border-line md:sticky md:top-0 z-50">
-      <div className="container mx-auto px-4 py-3 flex justify-between items-center flex-wrap gap-x-8 gap-y-3">
+    <nav aria-label="القائمة الرئيسية" className="relative z-50 border-b border-line bg-white md:sticky md:top-0">
+      <div className="container mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
         <BrandLogo />
-
-        <div className="flex items-center gap-5 flex-wrap">
-          <Link href="/" className={LINK}>
-            العقارات
-          </Link>
-          <Link href="/?source=agency" className={LINK}>
-            عقاراتنا
-          </Link>
-          <Link href="/?source=customers" className={LINK}>
-            عقارات العملاء
-          </Link>
-          <Link
-            href="/request"
-            className="btn btn-accent btn-sm"
-          >
-            قدّم طلبك
-          </Link>
-
-          <span className="hidden md:block w-px h-6 bg-line" aria-hidden="true" />
-
-          {!loggedIn ? (
-            <div className="flex items-center gap-4">
-              <Link href="/login" className={LINK}>
-                تسجيل الدخول
-              </Link>
-              <Link
-                href="/register"
-                className="btn btn-outline btn-sm"
-              >
-                إنشاء حساب
-              </Link>
-            </div>
-          ) : (
-            <div className="flex items-center gap-4 flex-wrap">
-              <span className="text-sm text-slate-500">{username}</span>
-              <Link href="/account" className={LINK}>
-                حسابي
-              </Link>
-              {isStaff && (
-                <Link href="/employee" className={LINK}>
-                  لوحة التحكم
-                </Link>
-              )}
-              <LogoutButton />
-            </div>
-          )}
-        </div>
+        {/* The menu reads the address to mark the current link, which React wants inside Suspense. */}
+        <Suspense fallback={null}>
+          <NavbarMenu username={signedIn ? (username ?? "") : null} isStaff={isStaff} />
+        </Suspense>
       </div>
     </nav>
   );

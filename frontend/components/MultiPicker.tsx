@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 
 interface Props {
   id: string;
@@ -22,18 +22,54 @@ export function splitChoices(value: string): string[] {
     .filter(Boolean);
 }
 
-/** A menu to choose several values from, with a box to narrow a long list. */
+/** A menu to choose several values from, with a box to narrow a long list. The keyboard works
+ * it whole: the arrows move through the list, Enter takes the marked value and Escape shuts it. */
 export default function MultiPicker({ id, value, options, onChange, placeholder }: Props) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
+  // The option Enter would take: the first, until the arrows move it.
+  const [marked, setMarked] = useState(0);
   const chosen = useMemo(() => splitChoices(value), [value]);
 
-  const matching = useMemo(() => {
+  const shown = useMemo(() => {
     const wanted = search.trim();
-    return options.filter((option) => !chosen.includes(option) && (!wanted || option.includes(wanted)));
+    const matching = options.filter((option) => !chosen.includes(option) && (!wanted || option.includes(wanted)));
+    return { options: matching.slice(0, MAX_SHOWN), more: Math.max(0, matching.length - MAX_SHOWN) };
   }, [options, chosen, search]);
 
+  // The list can shrink under the mark (a value was taken, the city changed): back to the first.
+  const active = marked < shown.options.length ? marked : 0;
+
   const set = (next: string[]) => onChange(next.join(" - "));
+  const choose = (option: string) => {
+    set([...chosen, option]);
+    setSearch("");
+    setMarked(0);
+  };
+  const optionId = (index: number) => `${id}-option-${index}`;
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      // Never the form's Enter: in this box it means "take this one", and sending a half-filled
+      // form (or saving and leaving an edit page) is not what was asked.
+      event.preventDefault();
+      const option = open ? shown.options[active] : undefined;
+      if (option) choose(option);
+      else setOpen(true);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const count = shown.options.length;
+      if (!open) setOpen(true);
+      else if (count > 0) {
+        const next = (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+        setMarked(next);
+        // The list scrolls after the keyboard only: under a mouse it would slide away from the pointer.
+        document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
+      }
+    } else if (event.key === "Escape") {
+      setOpen(false);
+    }
+  };
 
   return (
     <div className="relative">
@@ -59,13 +95,17 @@ export default function MultiPicker({ id, value, options, onChange, placeholder 
         role="combobox"
         aria-expanded={open}
         aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={open && shown.options[active] ? optionId(active) : undefined}
         autoComplete="off"
         value={search}
         placeholder={placeholder ?? "اختر من القائمة أو اكتب للبحث"}
         onChange={(e) => {
           setSearch(e.target.value);
+          setMarked(0);
           setOpen(true);
         }}
+        onKeyDown={onKeyDown}
         onFocus={() => setOpen(true)}
         // Late enough for a press on an option to land first.
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
@@ -77,27 +117,28 @@ export default function MultiPicker({ id, value, options, onChange, placeholder 
           role="listbox"
           className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto bg-white border border-line rounded-lg shadow-lg"
         >
-          {matching.slice(0, MAX_SHOWN).map((option) => (
-            <li key={option} role="option" aria-selected={false}>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  set([...chosen, option]);
-                  setSearch("");
-                }}
-                className="w-full text-right px-3 py-2 hover:bg-slate-50 font-medium text-slate-700"
-              >
-                {option}
-              </button>
+          {shown.options.map((option, index) => (
+            // Not a button: focus stays in the box, which names the marked option to screen readers.
+            <li
+              key={option}
+              id={optionId(index)}
+              role="option"
+              aria-selected={index === active}
+              // Keeps the box focused through the press, so the list is still open for the click.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(option)}
+              onMouseEnter={() => setMarked(index)}
+              className={`cursor-pointer px-3 py-2 text-start font-medium text-slate-700 ${index === active ? "bg-slate-100" : ""}`}
+            >
+              {option}
             </li>
           ))}
-          {matching.length > MAX_SHOWN && (
+          {shown.more > 0 && (
             <li className="px-3 py-2 text-xs text-slate-500 font-normal">
-              {`و${matching.length - MAX_SHOWN} غيرها، اكتب للبحث`}
+              {`و${shown.more} غيرها، اكتب للبحث`}
             </li>
           )}
-          {matching.length === 0 && (
+          {shown.options.length === 0 && (
             <li className="px-3 py-2 text-sm text-slate-500 font-normal">لا يوجد اختيار بهذا الاسم</li>
           )}
         </ul>

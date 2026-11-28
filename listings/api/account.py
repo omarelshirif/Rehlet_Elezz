@@ -7,8 +7,8 @@ reason nothing here shows the Customer's name, which may have been entered by an
 
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, Q
-from django.db.models.functions import TruncDate
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Coalesce, TruncDate
 from django.shortcuts import get_object_or_404
 from django.utils import translation
 from rest_framework import generics, serializers, status
@@ -18,20 +18,24 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
-from listings.matcher import MIN_VISIBLE_SCORE, has_video
-from listings.models import Favorite, Inquiry, Property, PropertyRequest
+from listings.matcher import MIN_VISIBLE_SCORE, has_video, shown_to_visitors_q
+from listings.models import Favorite, Inquiry, Property, PropertyMatch, PropertyRequest
 
 from .match_filters import _choices, _day, filter_match_list, match_filter_options
-from .property_filters import filter_property_list, property_filter_options
-from .serializers import PropertyRequestCreateSerializer, PropertySerializer, PublicInquiryCreateSerializer
+from .property_filters import filter_property_list, property_filter_options, public_listings
+from .serializers import PropertyRequestCreateSerializer, PublicInquiryCreateSerializer, PublicPropertySerializer
 
 # The request filters a visitor's own list takes; the rest are for the staff's lists.
 MY_REQUEST_FILTERS = ('type', 'category', 'district', 'date_from', 'date_to')
 
-GOOD_MATCH = Q(
-    matches__match_score__gte=MIN_VISIBLE_SCORE,
-    matches__property__is_active=True,
-)
+
+def _suitable_count():
+    """How many listings suit a request, counted the way its own page lists them: good
+    matches with listings the site shows (see public_listings)."""
+    suitable = PropertyMatch.objects.filter(
+        shown_to_visitors_q('property__'), request=OuterRef('pk'), match_score__gte=MIN_VISIBLE_SCORE,
+    )
+    return Coalesce(Subquery(suitable.order_by().values('request').annotate(n=Count('id')).values('n')), 0)
 
 
 class FavoriteAddSerializer(serializers.Serializer):
@@ -118,13 +122,14 @@ class MeAPIView(APIView):
 
 
 class FavoritesAPIView(generics.ListCreateAPIView):
-    """Saved listings. One that ended leaves the list, and returns if it comes back."""
+    """Saved listings. One that ended stays, with is_active false, so the page can say its
+    advert ended: a favourite that vanished looked like the list had lost it."""
 
     permission_classes = [IsAuthenticated]
-    serializer_class = PropertySerializer
+    serializer_class = PublicPropertySerializer
 
     def _saved(self):
-        return Property.objects.filter(favorited_by__user=self.request.user, is_active=True)
+        return Property.objects.filter(favorited_by__user=self.request.user)
 
     def get_queryset(self):
         queryset = self._saved().annotate(has_video=has_video()).prefetch_related('images').order_by('-favorited_by__id')
@@ -162,7 +167,7 @@ class FavoriteDetailAPIView(APIView):
 def _my_requests(user):
     return (
         PropertyRequest.objects.filter(submitted_by=user, hidden_by_staff=False)
-        .annotate(match_count=Count('matches', filter=GOOD_MATCH))
+        .annotate(match_count=_suitable_count())
         .order_by('-id')
     )
 
@@ -207,10 +212,11 @@ class MyRequestDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 class MyRequestMatchesAPIView(generics.ListAPIView):
-    """Listings that suit one of the user's requests, with the same public fields as the site."""
+    """Listings that suit one of the user's requests: the ones the site itself shows, with
+    the same public fields."""
 
     permission_classes = [IsAuthenticated]
-    serializer_class = PropertySerializer
+    serializer_class = PublicPropertySerializer
 
     def get_queryset(self):
         return filter_property_list(self._suitable(), self.request.query_params)
@@ -223,11 +229,9 @@ class MyRequestMatchesAPIView(generics.ListAPIView):
     def _suitable(self):
         request_obj = get_object_or_404(_my_requests(self.request.user), pk=self.kwargs['pk'])
         return (
-            Property.objects.filter(
-                is_active=True,
-                matches__request=request_obj,
-                matches__match_score__gte=MIN_VISIBLE_SCORE,
-            )
+            public_listings()
+            .filter(matches__request=request_obj, matches__match_score__gte=MIN_VISIBLE_SCORE)
+            .annotate(has_video=has_video())
             .prefetch_related('images').order_by('-matches__match_score', '-id')
         )
 

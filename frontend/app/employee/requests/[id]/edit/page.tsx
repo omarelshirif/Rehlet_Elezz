@@ -1,20 +1,31 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
 import type { PropertyRequestItem, RequestFormOptions, StaffMember } from "@/lib/types";
 import CustomerPhoneEditor from "@/components/CustomerPhoneEditor";
 import { phoneSourceOf } from "@/lib/phone-source";
+import { backPath } from "@/lib/list-params";
 import EditForm, { type EditField } from "@/components/EditForm";
 import CustomerLink from "@/components/CustomerLink";
+import { formatDate } from "@/components/SourceDate";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = { title: "تعديل طلب" };
+
+const REQUESTS_LIST = "/employee/requests";
+
 export default async function EditRequestPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ back?: string | string[] }>;
 }) {
   const { id } = await params;
+  // The list, matches page or customer file the edit was opened from: saving returns there.
+  const back = backPath((await searchParams).back, REQUESTS_LIST);
   let request: PropertyRequestItem;
   try {
     request = await employeeFetch<PropertyRequestItem>(`/employee/requests/${id}/`);
@@ -31,6 +42,12 @@ export default async function EditRequestPage({
     [...new Set([current ?? "", ...choices])]
       .filter((choice) => choice || !current)
       .map((choice) => ({ value: choice, label: choice || "اختر" }));
+  // Someone who no longer works here can't be chosen, but stays shown while the request is
+  // still theirs: the menu would otherwise read "غير مسند" for a request that is assigned.
+  const formerAssignee =
+    request.assigned_to != null && !staff.some((member) => member.id === request.assigned_to)
+      ? [{ value: String(request.assigned_to), label: `${request.assigned_to_name ?? "موظف سابق"} (حسابه معطَّل)` }]
+      : [];
 
   const fields: EditField[] = [
     {
@@ -65,10 +82,11 @@ export default async function EditRequestPage({
     },
     {
       name: "district",
-      label: "الأحياء (تقدر تختار أكتر من حي)",
+      label: "الأحياء (يمكن اختيار أكثر من حي)",
       type: "multi",
       choicesBy: { field: "city", choices: options.districts },
       wide: true,
+      hint: "تغيير المدينة يفرّغ الأحياء المختارة، لأن لكل مدينة أحياءها.",
     },
     { name: "area", label: "المساحة المطلوبة" },
     { name: "min_price", label: "أقل ميزانية", type: "number" },
@@ -83,10 +101,15 @@ export default async function EditRequestPage({
       type: "select",
       options: [
         { value: "", label: "غير مسند" },
+        ...formerAssignee,
         ...staff.map((member) => ({ value: String(member.id), label: member.name })),
       ],
+      hint: formerAssignee.length > 0 ? "المسؤول الحالي حسابه معطَّل: اختر موظفًا آخر أو «غير مسند»." : undefined,
     },
   ];
+
+  // Its source holds a request only while it is open, so a number can be asked for only then.
+  const pullSource = request.is_active ? phoneSourceOf(request.link) : undefined;
 
   const initial = {
     // Forms save "بيع" and sources save "للبيع": both mean the same to matching.
@@ -110,8 +133,8 @@ export default async function EditRequestPage({
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center justify-between mb-2 gap-3 flex-wrap">
           <h1 className="page-title">تعديل طلب: <CustomerLink customer={request.customer} className="underline underline-offset-4 hover:text-gold-deep" /></h1>
-          <Link href="/employee/requests" className="text-navy font-medium underline">
-            رجوع للطلبات
+          <Link href={back} className="text-navy font-medium underline">
+            {back === REQUESTS_LIST ? "رجوع للطلبات" : "رجوع بدون حفظ"}
           </Link>
         </div>
         <p className="text-slate-600 font-normal mb-6">
@@ -119,8 +142,8 @@ export default async function EditRequestPage({
           <CustomerPhoneEditor
             customerId={request.customer.id}
             initialPhone={request.customer.phone}
-            pullFromRequestId={phoneSourceOf(request.link) ? request.id : undefined}
-            pullSource={phoneSourceOf(request.link)}
+            pullFromRequestId={pullSource ? request.id : undefined}
+            pullSource={pullSource}
           />
           {request.link?.startsWith("http") && (
             <a
@@ -133,6 +156,17 @@ export default async function EditRequestPage({
             </a>
           )}
         </p>
+        {!request.is_active && (
+          <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-600">
+            انتهى هذا الطلب عند المصدر{request.source_ended_at ? ` في ${formatDate(request.source_ended_at)}` : ""}، ولم
+            يعد يظهر في قوائم التوافقات.
+          </p>
+        )}
+        {request.unmatchable_reason && (
+          <p className="mb-4 text-sm text-slate-500">
+            لا يمكن توفيقه كما هو الآن: {request.unmatchable_reason}. عدّل الحقل هنا ثم احفظ.
+          </p>
+        )}
         {request.customer_note && (
           <div className="mb-6 rounded-lg bg-slate-100 px-4 py-3 text-sm">
             <span className="font-bold text-navy">ملاحظة العميل في الطلب</span>
@@ -143,10 +177,16 @@ export default async function EditRequestPage({
           fields={fields}
           initial={initial}
           endpoint={`/api/employee/requests/${id}`}
-          afterSave="/employee/requests"
-          afterDelete="/employee/requests"
+          afterSave={back}
+          afterDelete={REQUESTS_LIST}
           deleteLabel="حذف الطلب"
-          deleteConfirm="هل تريد حذف هذا الطلب؟ لن يظهر في الطلبات ولا في المطابقات."
+          // A request added by hand is removed for good; a synced one is only hidden, since
+          // the next sync would bring a deleted one back.
+          deleteConfirm={
+            request.external_id
+              ? "هل تريد حذف هذا الطلب؟ سيُخفى من الطلبات ومن التوافقات، ويمكن إرجاعه من تبويب «المحذوفة» في صفحة الطلبات."
+              : "هل تريد حذف هذا الطلب؟ هذا طلب مضاف يدويًا: سيُحذف نهائيًا مع توافقاته وسجل ما أُرسل للعميل، ولا يمكن إرجاعه."
+          }
         />
       </div>
     </div>

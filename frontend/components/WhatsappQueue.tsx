@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { copyMedia, mediaItems, MAX_MEDIA, type MediaItem } from "@/components/MediaSelection";
-import { markMatchSent, sendMatchNow } from "@/components/WhatsappSendButton";
+import { alreadySentText, markMatchSent, sendMatchNow } from "@/components/EmployeeWhatsappSend";
 import type { PropertyImage, PropertyVideo } from "@/lib/types";
 
 export interface QueueItem {
@@ -94,6 +94,9 @@ export default function WhatsappQueue({
   const [busy, setBusy] = useState(false);
   const [unmarked, setUnmarked] = useState(0);
   const [error, setError] = useState("");
+  // A send that neither simply went nor failed: still going, already sent before, or its text
+  // arrived without the photos (which can then follow by themselves).
+  const [note, setNote] = useState<{ text: string; photosOwed: boolean } | null>(null);
 
   const toggle = (matchId: number) => {
     setSelected((prev) => {
@@ -123,6 +126,7 @@ export default function WhatsappQueue({
 
   const advance = () => {
     setOpened(false);
+    setNote(null);
     setPosition((current) => current + 1);
   };
 
@@ -135,15 +139,18 @@ export default function WhatsappQueue({
   };
 
   /** Sends this step's one listing from the platform's own WhatsApp window, then moves on. */
-  const sendNow = async (step: Step) => {
+  const sendNow = async (step: Step, photosOnly = false) => {
     const matchId = step.matchIds[0];
     if (matchId === undefined) return;
     setBusy(true);
     setError("");
-    const result = await sendMatchNow(matchId, step.media);
+    const result = await sendMatchNow(matchId, step.media, { photosOnly });
     setBusy(false);
-    if (result.ok) advance();
-    else setError(result.error);
+    if (result.state === "sent") advance();
+    else if (result.state === "failed") setError(result.error);
+    else if (result.state === "already-sent") {
+      setNote({ text: `${alreadySentText(result)} انتقل إلى التالي، أو أعد إرساله من بطاقته.`, photosOwed: false });
+    } else setNote({ text: result.detail, photosOwed: result.state === "partial" });
   };
 
   const skip = () => {
@@ -157,6 +164,7 @@ export default function WhatsappQueue({
     setOpened(false);
     setUnmarked(0);
     setError("");
+    setNote(null);
     // The page gives this component a new key when the unsent list changes, so it starts over.
     router.refresh();
   };
@@ -205,23 +213,31 @@ export default function WhatsappQueue({
       <h3 className="font-bold text-navy">
         {step ? `الرسالة ${position + 1} من ${steps.length}: ${step.title}` : `انتهت كل الرسائل (${steps.length})`}
       </h3>
+      {step && note && (
+        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-slate-700">
+          {note.text}
+        </p>
+      )}
       {step && step.matchIds.length === 1 && (
         <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => sendNow(step)}
-            className="flex-1 rounded-lg bg-emerald-600 py-2.5 font-bold text-white hover:bg-emerald-700 transition disabled:opacity-50"
-          >
-            {busy ? "جاري الإرسال..." : "إرسال للعميل الآن"}
-          </button>
+          {/* After a note the whole message is not offered again: its text may be with the customer already. */}
+          {(!note || note.photosOwed) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => sendNow(step, Boolean(note))}
+              className="flex-1 rounded-lg bg-emerald-600 py-2.5 font-bold text-white hover:bg-emerald-700 transition disabled:opacity-50"
+            >
+              {busy ? "جارِ الإرسال..." : note ? "إرسال الصور فقط" : "إرسال للعميل الآن"}
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
             onClick={skip}
             className="rounded-lg border border-line px-4 py-2.5 font-medium text-slate-600 hover:bg-slate-50 transition disabled:opacity-50"
           >
-            تخطي
+            {note ? "التالي" : "تخطي"}
           </button>
         </div>
       )}

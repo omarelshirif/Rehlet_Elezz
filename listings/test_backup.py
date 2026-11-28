@@ -87,9 +87,9 @@ class BackupCommandTests(TestCase):
         self._run()
         self.assertFalse((self.folder / "media").exists())
         with override_settings(BACKUP_INCLUDES_IMAGES=True):
-            self.assertIn("1 صورة", self._run(force=True))
+            self.assertIn("صور جديدة عددها 1", self._run(force=True))
             self.assertTrue((self.folder / "media" / "properties" / "a.jpg").exists())
-            self.assertIn("0 صورة", self._run(force=True))
+            self.assertIn("صور جديدة عددها 0", self._run(force=True))
 
     def test_failed_check_leaves_no_copy_and_raises(self):
         with mock.patch.object(backup_data.Command, "_integrity_check", return_value="malformed"):

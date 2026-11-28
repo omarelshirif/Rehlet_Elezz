@@ -10,7 +10,9 @@ paths:
 
 # Testing Standards (Rehlet Elezz frontend)
 
-Applies to `frontend/` once it's scaffolded. For the Django backend's testing reality (no pytest, `manage.py test`), see `.claude/skills/pytest-django-patterns/SKILL.md`.
+The frontend has **no test runner and no tests today**: `frontend/package.json` has no vitest, jest, testing-library or msw. What checks frontend code is `npx tsc --noEmit` and `npx eslint <files>`, both run from `frontend/`. A change is not incomplete for having no frontend test, and a test runner is not to be added without the owner asking for one.
+
+The rest of this file is how to write frontend tests if a runner is added; until then it describes nothing that exists. For the Django backend's tests (no pytest: `manage.py test listings.<module>`, files `listings/test_*.py`), see `.claude/skills/pytest-django-patterns/SKILL.md`.
 
 ## Test Philosophy
 
@@ -144,13 +146,15 @@ function createProperty(overrides: Partial<Property> = {}): Property {
 const rentalProperty = createProperty({ purpose: 'إيجار' })
 ```
 
-## Coverage Requirements
+## Coverage (once there is a runner)
 
-| Layer | Minimum |
-|-------|---------|
-| lib/ (price parsing, domain helpers) | 100% |
+Nothing is measured today, so no number is required of a change. When tests are added, start where a mistake costs most:
+
+| Layer | Start with |
+|-------|------------|
+| lib/ (formatting, links, filters) | Every exported function |
 | Route Handlers (proxy logic) | Critical paths |
-| Components | 80% |
+| Components | The forms |
 
 ## Forbidden Patterns
 

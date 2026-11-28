@@ -10,17 +10,19 @@ export interface Paginated<T> {
   results: T[];
 }
 
+// Mirrors Django's PropertySerializer. A source often leaves a listing's kind, place, price or
+// area unsaid, and the API sends null for each of those.
 export interface PropertyListItem {
   id: number;
   title: string;
-  property_type: string;
-  property_category: string;
-  purpose: string;
-  price_display: string;
-  area: string | number;
-  city: string;
-  district: string;
-  region: string;
+  property_type: string | null;
+  property_category: string | null;
+  purpose: string | null;
+  price_display: string | null;
+  area: string | number | null;
+  city: string | null;
+  district: string | null;
+  region: string | null;
   rooms: number | null;
   bathrooms: number | null;
   is_agency_property: boolean;
@@ -36,6 +38,8 @@ export interface PropertyListItem {
   commission_share: number | null;
   // Told on the visitors' lists only: a listing can be there for its video alone.
   has_video?: boolean;
+  // Told on the visitors' lists only: the photos a visitor would see on the listing's page.
+  photo_count?: number;
 }
 
 export interface PropertyImage {
@@ -67,8 +71,13 @@ export interface PropertyOwner {
 }
 
 // What anonymous visitors get from GET /properties/<id>/. Mirrors Django's
-// PublicPropertyDetailSerializer: no owner, advertiser, commission or source link.
-export interface PublicPropertyDetail extends PropertyListItem {
+// PublicPropertyDetailSerializer: no owner, advertiser, commission or source link, and none of
+// what only the lists work out (the main photo, the kind of listing, whether it has a video).
+export interface PublicPropertyDetail
+  extends Omit<
+    PropertyListItem,
+    "main_image" | "is_active" | "listing_kind" | "commission_share" | "has_video" | "photo_count"
+  > {
   description: string | null;
   street: string | null;
   location_url: string | null;
@@ -77,12 +86,13 @@ export interface PublicPropertyDetail extends PropertyListItem {
   features: string | null;
   license_number: string | null;
   plan_number: string | null;
-  age: string | number | null;
-  street_width: string | null;
+  age: string | null;
+  /** In metres. */
+  street_width: number | null;
   facade: string | null;
   status: string | null;
   images: PropertyImage[];
-  videos?: PropertyVideo[];
+  videos: PropertyVideo[];
   contact_name: string | null;
   contact_phone: string | null;
 }
@@ -158,6 +168,29 @@ export interface PropertyDetail extends PropertyListItem {
   duplicate_of?: number | null;
   /** The same advert as pulled from other sources. */
   same_advert?: SameAdvert[];
+  /** Visitors' questions about this listing, newest first; only on the employee's own detail endpoint. */
+  inquiries_count?: number;
+  inquiries?: PropertyInquiry[];
+}
+
+/** A visitor's inquiry as its own listing's page gets it: the listing is the page's. */
+export type PropertyInquiry = Omit<Inquiry, "property" | "property_title">;
+
+/** A row of the staff's list of listings, with where the work on it stands. Each of these is
+ *  absent when the API answering is older than the field. */
+export interface EmployeePropertyRow extends PropertyListItem {
+  manager?: number | null;
+  manager_name?: string | null;
+  advertiser_name?: string | null;
+  /** Where it was pulled from, in the staff's word for it. */
+  source?: string;
+  /** Every photo it has, and how many of them are hidden as adverts. */
+  image_count?: number;
+  advert_image_count?: number;
+  /** Open requests it fits. */
+  open_requests?: number;
+  /** The listing it repeats, when it is another source's copy of one advert. */
+  duplicate_of?: number | null;
 }
 
 export interface SameAdvert {
@@ -171,6 +204,8 @@ export interface SameAdvert {
 
 export interface Customer {
   id: number;
+  /** The id their source gave them; empty for a customer who came to the agency directly. */
+  external_id?: string | null;
   name: string;
   phone: string | null;
   email: string | null;
@@ -178,6 +213,9 @@ export interface Customer {
   /** What they signed up on DealApp as; empty until the source says. */
   identity?: CustomerIdentity | "";
   requests_count?: number;
+  /** Only on the list of customers: when they were added, and their newest request. */
+  created_at?: string | null;
+  last_request_at?: string | null;
 }
 
 export type CustomerIdentity = "owner" | "seeker" | "broker";
@@ -252,6 +290,8 @@ export interface CustomerFile {
   purchased_properties: PropertyListItem[];
   inquiries: Inquiry[];
   sent_matches: CustomerSentMatch[];
+  /** Another source's account of the same person, whose number this one is reached on. */
+  same_as?: { id: number; name: string; phone: string | null } | null;
   staff_names: string[];
   last_activity_at: string | null;
   counts: {
@@ -299,6 +339,18 @@ export interface PropertyRequestItem {
   is_active: boolean;
   /** What the staff learned talking to the customer. */
   staff_notes?: string;
+  /** Staff deleted it, or it ended at its source and when; absent from an older API. */
+  hidden_by_staff?: boolean;
+  source_ended_at?: string | null;
+  /** Why no listing can ever fit it, in a few words; null when one can. */
+  unmatchable_reason?: string | null;
+  /** Only on the staff's list of requests: listings that fit it now (public ads, owners',
+   *  brokers'), how many were sent to the customer, and whether staff wrote notes. */
+  visible_matches?: number;
+  owner_matches?: number;
+  broker_matches?: number;
+  sent_matches?: number;
+  has_staff_notes?: boolean;
 }
 
 /** What the request forms list in their menus: GET /employee/request-options/. */
@@ -309,6 +361,8 @@ export interface RequestFormOptions {
   regions: string[];
   /** The districts our listings have, by city. */
   districts: Record<string, string[]>;
+  /** The same types under their broad kinds, most listed first; absent from an older API. */
+  type_categories?: { value: string; types: string[] }[];
 }
 
 export interface StaffMember {
@@ -330,6 +384,22 @@ export interface PropertyFilterChoices {
   types: FilterOption[];
   cities: FilterOption[];
   districts: FilterOption[];
+  /** The broad kinds of property, each with the types listings give it; absent from an older API. */
+  categories?: PropertyCategoryOption[];
+}
+
+/** One broad kind ("فلل وقصور") with how many listings it has, and the same for each of its types. */
+export interface PropertyCategoryOption extends FilterOption {
+  types: FilterOption[];
+}
+
+/** What GET /properties/<id>/ answers with 410 for a listing whose advert ended. */
+export interface EndedListing {
+  ended: true;
+  city: string;
+  district: string;
+  property_type: string;
+  purpose: string;
 }
 
 export interface PropertyFilterOptions {
@@ -343,7 +413,8 @@ export interface PropertyFilterOptions {
  *  listings for rent. */
 export interface MarketPrice {
   /** What it is compared with: recorded deals (a sale), the Ejar network's contracts (a
-   *  rent), or the listings now up (a rent in a district with too few contracts). */
+   *  rent), or the listings now up (a district with too few contracts for a rent, or too few
+   *  deals for a sale). */
   basis: "deals" | "contracts" | "listings";
   /** What the figures are for: one square metre (a sale) or a year's rent. */
   measure: "metre" | "year";
@@ -487,7 +558,10 @@ export interface PropertyMatchesResponse {
 export interface DashboardStats {
   total_customers_count: number;
   customers_with_phone_count: number;
+  /** Ours as visitors see them under «عقاراتنا». */
   agency_properties_count: number;
+  /** Ours as the staff tab lists them, shown to visitors or not; absent from an older API. */
+  agency_listings_count?: number;
   customer_properties_count: number;
   /** customer_properties_count split by the page an employee finds them on. */
   listings_by_kind: { ad: number; owner: number; broker: number };
@@ -546,11 +620,6 @@ export interface EmployeeMatchesResponse {
   filter_options: MatchFilterOptions;
   /** Requests one of our own listings fits, with the other filters on; 0 off the main list. */
   our_requests?: number;
-}
-
-export interface AuthResponse {
-  username: string;
-  is_staff: boolean;
 }
 
 export const PROPERTY_TYPE_CHOICES = [

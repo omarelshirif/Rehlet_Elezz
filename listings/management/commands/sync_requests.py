@@ -8,14 +8,18 @@ from django.core.management.base import BaseCommand, CommandError
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 from listings.request_wishes import wishes_from_note
-from listings.customers import claim_phone, note_name
+from listings.customers import claim_phone, note_name, seeker_kind
 from listings.models import PropertyRequest, Customer, SyncProgress
 from listings.phones import is_under_review, normalize_phone, pulled_today, pulls_left
 from listings.source_keys import DEALAPP as DEALAPP_KEY, get_key, mark_refused
 from listings.sync_city import DEALAPP, progress_for, region_of, same_city, selected_cities
+from listings.phone_pulls import counts_as_ask, record_ask
 from listings.sync_runner import (
-    describe_item_errors, error_kind, parse_api_datetime, recent_cutoff, source_datetime,
+    asave_synced, checkpoint_may_move, describe_item_errors, error_kind, failed_items_ending, parse_api_datetime,
+    recent_cutoff, result_line, source_datetime,
 )
+
+from .sync_ads import KEY_REFUSED, REFUSAL_NOTES, dealapp_refusal
 
 
 USER_AGENTS = [
@@ -37,7 +41,8 @@ def get_random_headers(token: str) -> dict:
         "authorization":   f"Bearer {token}",
         "accept":          "application/json, text/plain, */*",
         "accept-language": "ar-SA,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-        "accept-encoding": "gzip, deflate, br",
+        # Not Brotli: nothing here can read it, and a page that came in it was lost.
+        "accept-encoding": "gzip, deflate",
         "referer":         "https://dealapp.sa/ar/requests",
         "origin":          "https://dealapp.sa",
         "user-agent":      ua,
@@ -104,6 +109,9 @@ def client_identity(client: dict) -> str:
 
 
 DEALAPP_CONTACT_URL = "https://api.dealapp.sa/production/request/{}/communication-interaction"
+# Ten requests a page: far more than a month of one city's requests. A list that never says
+# it ended must not keep the queue for ever.
+MAX_PAGES = 300
 # This many contact calls failing one after another ends number pulling for the run.
 PHONE_FAILURES_BEFORE_STOP = 3
 
@@ -131,6 +139,9 @@ class Command(BaseCommand):
     phones_pulled  = 0
     phones_missed  = 0
     phone_budget   = None
+    # Set afresh for each city by handle(): the requests that failed, and why DealApp refused.
+    failed_ids     = frozenset()
+    refusal        = None
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -150,7 +161,11 @@ class Command(BaseCommand):
         not contacted, and only where the customer accepts calls or WhatsApp.
         """
         method = contact_method(item)
-        if not self.pull_phones or customer.phone or item.get("isCommunicated") or not method:
+        # A customer linked to another account is reached on that account's number (same_as is
+        # set only where it has one); the link's id is read here, not the other row, which
+        # this async code may not fetch.
+        reachable = customer.phone or customer.same_as_id
+        if not self.pull_phones or reachable or item.get("isCommunicated") or not method:
             return
         if self.phone_budget is None:
             self.phone_budget = pulls_left(await pulled_today().acount())
@@ -178,6 +193,11 @@ class Command(BaseCommand):
             self.phone_failures += 1
             self.phones_missed += 1
             self.stdout.write(self.style.WARNING(f"📵 ديل أب لم يرجّع رقم عميل الطلب {request_id} ({status})."))
+            if counts_as_ask(resp):
+                # DealApp took the contact and gave no number: it still used one of the day's
+                # asks, and asking again would only use another.
+                self.phone_budget -= 1
+                await sync_to_async(record_ask)(request_id)
             # A refused token, a rate limit or a review won't clear within the run; other errors get a few tries.
             under_review = is_under_review(resp)
             if under_review:
@@ -192,13 +212,19 @@ class Command(BaseCommand):
         # The number is who the customer is: one that's already on file means the same person.
         holder = await sync_to_async(claim_phone)(customer, phone, pulled=True)
         if holder is None:
+            await sync_to_async(record_ask)(request_id)
             self.stdout.write(self.style.WARNING(
-                f"☎️ رقم عميل الطلب {request_id} مسجّل لعميل آخر من ديل أب، لم يُحفظ."
+                f"☎️ رقم عميل الطلب {request_id} مسجّل لعميل آخر من ديل أب، فرُبط العميلان ويُتواصل معه على الرقم نفسه."
             ))
             return
         if holder.pk != customer.pk:
             self.stdout.write(f"🔗 رقم عميل الطلب {request_id} مسجّل من قبل، فانضمّت طلباته لنفس العميل.")
         self.phones_pulled += 1
+
+    def _phones_part(self):
+        """The customers' numbers the run has pulled so far, and the asks that brought none."""
+        missed = f" (لم يرجع {self.phones_missed})" if self.phones_missed else ""
+        return f"أرقام العملاء {self.phones_pulled}{missed}"
 
     def _item_errors_note(self):
         return f"فشل {sum(self.item_errors.values())} طلب ({describe_item_errors(self.item_errors)})"
@@ -220,9 +246,13 @@ class Command(BaseCommand):
             self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
             return
         totals = Counter()
+        failures = []
         for city in cities:
             self.city = city
+            self.failure = None
+            self.refusal = None
             self.item_errors = Counter()
+            self.failed_ids = frozenset()
             started = timezone.now()
             progress = progress_for("requests", city)
             counts = asyncio.run(self.fetch_and_sync(cutoff=recent_cutoff(progress, started), limit=limit))
@@ -230,20 +260,28 @@ class Command(BaseCommand):
             if self.key_refused:
                 mark_refused(DEALAPP_KEY)
             if self.failure:
-                raise CommandError(f"{city.name}: {self.final_failure()}")
+                failures.append(f"{city.name}: {self.final_failure()}")
+                # A refusal is the account's, so the next city would only be refused too.
+                if self.refusal:
+                    break
+                continue
+            # A try with --limit reads only part of the list, so it counts nothing against a request.
+            may_move = limit is None and checkpoint_may_move(
+                "requests", city, self.failed_ids, sum(self.item_errors.values()),
+            )
             if self.item_errors:
                 self.stdout.write(self.style.WARNING(
-                    f"⚠️ {city.name}: {self._item_errors_note()}، وسيُعاد فحصها في التشغيل التالي."
+                    f"⚠️ {city.name}: {self._item_errors_note()}، {failed_items_ending(may_move)}"
                 ))
                 totals["failed"] += sum(self.item_errors.values())
-            elif limit is None:
+            if may_move:
                 SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
-        if len(cities) > 1:
-            failed = f" | فشل: {totals['failed']}" if totals["failed"] else ""
-            self.stdout.write(self.style.SUCCESS(
-                f"🎉 اكتملت مزامنة {len(cities)} مدن! محفوظ: {totals['saved']} | محدّث: {totals['updated']} "
-                f"| أرقام عملاء: {self.phones_pulled}{failed}"
-            ))
+        if failures:
+            raise CommandError(" | ".join(failures))
+        self.stdout.write(self.style.SUCCESS(result_line(
+            "طلبات ديل أب", f"جديد {totals['saved']}", f"محدّث {totals['updated']}", self._phones_part(),
+            totals["failed"] and f"فشل {totals['failed']}",
+        )))
 
     async def fetch_and_sync(self, cutoff, limit=None):
         """Pulls the city's requests and returns how many were new and how many updated."""
@@ -256,12 +294,12 @@ class Command(BaseCommand):
         self.stdout.write(f"📍 السحب من مدينة: {self.city.name}")
 
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-            while True:
+            for _ in range(MAX_PAGES):
                 self.stdout.write(f"📄 جاري سحب الصفحة {normal_page}...")
                 data = await self.safe_fetch(client, normal_page, serious_page)
 
                 if not data:
-                    self.failure = "فشل في جلب الطلبات من ديل أب"
+                    self.failure = REFUSAL_NOTES.get(self.refusal) or "فشل في جلب الطلبات من ديل أب"
                     break
 
                 requests_list = data.get("data", [])
@@ -289,7 +327,7 @@ class Command(BaseCommand):
                             continue
 
                         # ===== 1. بيانات العميل =====
-                        client_info = item.get("client", {})
+                        client_info = item.get("client") or {}
                         if not client_info:
                             continue
 
@@ -302,12 +340,16 @@ class Command(BaseCommand):
                             self.stdout.write(self.style.WARNING(f"⚠️ طلب {ad_id} بدون بيانات عميل، تم التخطي."))
                             continue
 
+                        raw_purpose = item.get("purpose", "")
+                        purpose_ar  = self.PURPOSE_MAP.get(raw_purpose, "")
+
                         lookup = {"phone": phone} if phone else {"external_id": client_id}
                         customer, is_new_customer = await Customer.objects.aget_or_create(
                             **lookup,
                             defaults={
                                 'name':          name,
-                                'customer_type': 'buyer',
+                                # A tenant for a request to rent; unsaid, the model's own default.
+                                **seeker_kind(purpose_ar),
                                 **({'external_id': client_id} if phone and client_id else {}),
                             },
                         )
@@ -319,15 +361,13 @@ class Command(BaseCommand):
                             customer.identity = identity
                             await customer.asave(update_fields=["identity"])
 
-                        # ===== 2. نوع العقار والغرض =====
-                        raw_purpose      = item.get("purpose", "")
-                        purpose_ar       = self.PURPOSE_MAP.get(raw_purpose, "")
-                        prop_type_data   = item.get("propertyType", {})
+                        # ===== 2. نوع العقار =====
+                        prop_type_data   = item.get("propertyType") or {}
                         property_type_ar = prop_type_data.get("propertyType_ar", "") or prop_type_data.get("name_ar", "")
                         request_title    = f"مطلوب {property_type_ar} {purpose_ar}".strip()
 
                         # ===== 3. المساحة =====
-                        rq       = item.get("relatedQuestions", {})
+                        rq       = item.get("relatedQuestions") or {}
                         area_min = rq.get("minArea")
                         area_max = rq.get("maxArea")
 
@@ -358,7 +398,7 @@ class Command(BaseCommand):
                             max_price_val = val
 
                         # ===== 5. الأحياء والرابط =====
-                        districts      = item.get("districts", [])
+                        districts      = item.get("districts") or []
                         district_names = " - ".join([
                             d.get("name_ar", "") for d in districts
                             if isinstance(d, dict) and d.get("name_ar")
@@ -366,14 +406,16 @@ class Command(BaseCommand):
                         link = f"https://dealapp.sa/ar/request-details/{ad_id}"
 
                         # ===== 6. الحفظ =====
-                        obj, created = await PropertyRequest.objects.aupdate_or_create(
-                            external_id=ad_id,
-                            defaults={
+                        # Written only where it differs from what is stored: a request seen
+                        # again unchanged is not sent back to the matching queue.
+                        saved = await asave_synced(
+                            PropertyRequest, {"external_id": ad_id},
+                            {
                                 'customer':      customer,
                                 'title':         request_title,
                                 'property_type': property_type_ar,
                                 'purpose':       purpose_ar,
-                                'city':          item.get("city", {}).get("name_ar", ""),
+                                'city':          (item.get("city") or {}).get("name_ar", ""),
                                 'district':      district_names,
                                 'area':          area_str,
                                 'price_display': price_display,
@@ -383,8 +425,9 @@ class Command(BaseCommand):
                                 'region':        region_of(self.city.name),
                                 'is_agency_request': False,
                                 **request_details(item),
-                            }
+                            },
                         )
+                        obj, created = saved.row, saved.created
 
                         # What the note says plainly, where neither it nor the staff said before.
                         wishes = {
@@ -413,6 +456,7 @@ class Command(BaseCommand):
                     except Exception as e:
                         self.stdout.write(self.style.ERROR(f"❌ خطأ في الطلب {ad_id}: {e}"))
                         self.item_errors[error_kind(e)] += 1
+                        self.failed_ids = self.failed_ids | {ad_id}
 
                 if limit_reached:
                     break
@@ -425,9 +469,8 @@ class Command(BaseCommand):
                 serious_page += 1
                 await human_delay(8.0, 15.0)
 
-        missed = f" (لم يرجع: {self.phones_missed})" if self.phones_missed else ""
         self.stdout.write(self.style.SUCCESS(
-            f"🎉 اكتملت المزامنة! محفوظ: {total_saved} | محدّث: {total_updated} | أرقام عملاء: {self.phones_pulled}{missed}"
+            result_line(self.city.name, f"جديد {total_saved}", f"محدّث {total_updated}", self._phones_part())
         ))
         return {"saved": total_saved, "updated": total_updated}
 
@@ -478,11 +521,12 @@ class Command(BaseCommand):
                 await asyncio.sleep(wait)
                 return await self.safe_fetch(client, normal_page, serious_page, retry + 1)
 
-            if resp.status_code == 403:
-                self.stdout.write(self.style.ERROR(
-                    "🔒 403 Forbidden — مفتاح ديل أب انتهت صلاحيته، احفظ مفتاحًا جديدًا من صفحة المزامنة."
-                ))
-                self.key_refused = True
+            if resp.status_code in (401, 403):
+                # A 403 is the key only when the key itself has run out; otherwise it is the
+                # account's review or its view limit, and a new key would change nothing.
+                self.refusal = dealapp_refusal(resp, self.TOKEN)
+                self.stdout.write(self.style.ERROR(f"🔒 {resp.status_code} — {REFUSAL_NOTES[self.refusal]}"))
+                self.key_refused = self.refusal == KEY_REFUSED
                 return None
 
             self.stdout.write(self.style.ERROR(

@@ -19,7 +19,8 @@ export default function DeleteRequestButton({
   requestId,
   permanent,
   afterDelete,
-  className = "text-red-600 text-xs font-medium underline whitespace-nowrap",
+  // Padded, so the press lands on it and not on the link beside it.
+  className = "rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-red-600 hover:bg-red-50",
   label = "حذف الطلب",
 }: Props) {
   const router = useRouter();
@@ -28,8 +29,8 @@ export default function DeleteRequestButton({
 
   const remove = async () => {
     const question = permanent
-      ? "هل تريد حذف هذا الطلب؟ سيُحذف نهائيًا ولا يمكن إرجاعه."
-      : "هل تريد حذف هذا الطلب؟ لن يظهر في الطلبات ولا في التوافقات، ويمكن إرجاعه من «الطلبات المحذوفة».";
+      ? "هل تريد حذف هذا الطلب؟ هذا طلب مضاف يدويًا: سيُحذف نهائيًا مع توافقاته وسجل ما أُرسل للعميل، ولا يمكن إرجاعه."
+      : "هل تريد حذف هذا الطلب؟ سيُخفى من الطلبات ومن التوافقات، ويمكن إرجاعه من تبويب «المحذوفة» في صفحة الطلبات.";
     if (!window.confirm(question)) return;
     setBusy(true);
     setFailed(false);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { exactTime, TASK_LABELS, timeAgo, type SyncTaskStatus } from "@/lib/sync";
+import { exactTime, plainMessage, TASK_LABELS, timeAgo, type SyncTaskStatus } from "@/lib/sync";
 
 interface Props {
   task: SyncTaskStatus;
@@ -11,6 +11,8 @@ interface Props {
   runningHere?: boolean;
   /** Waiting for its turn after "اسحب الكل": the pulls run one after another. */
   queuedHere?: boolean;
+  /** The hourly cycle is going through its queue and hasn't reached this one yet. */
+  waitingInCycle?: boolean;
   log?: string;
   logOpen?: boolean;
   /** Left out for the tasks that only the schedule runs. */
@@ -35,7 +37,7 @@ const LOOKS = {
 } as const;
 
 export default function SyncTaskRow({
-  task, now, runningHere = false, queuedHere = false, log = "", logOpen = false, onRun, onToggleLog,
+  task, now, runningHere = false, queuedHere = false, waitingInCycle = false, log = "", logOpen = false, onRun, onToggleLog,
 }: Props) {
   const logRef = useRef<HTMLPreElement>(null);
 
@@ -47,14 +49,18 @@ export default function SyncTaskRow({
 
   const busy = runningHere || task.status === "running";
   const waiting = queuedHere && !busy;
-  const look = LOOKS[busy ? "running" : waiting ? "queued" : task.status];
+  // Its turn in the cycle's queue is coming; the button stays, as it was, for a run right now.
+  const inCycleLine = waitingInCycle && !busy && !waiting;
+  const look = LOOKS[busy ? "running" : waiting || inCycleLine ? "queued" : task.status];
   const { label, source } = TASK_LABELS[task.task] ?? { label: task.task };
   const lastSuccess = timeAgo(task.last_success_at, now) || "لم ينجح بعد";
   const failed = !busy && task.status === "failed";
-  const result = busy ? "" : task.last_message;
+  const result = busy ? "" : plainMessage(task.last_message);
   const detail = busy
     ? task.last_started_at && `بدأ ${timeAgo(task.last_started_at, now)}`
-    : failed && timeAgo(task.last_finished_at, now);
+    : inCycleLine
+      ? "دوره في الدورة الجارية"
+      : failed && timeAgo(task.last_finished_at, now);
 
   return (
     <>

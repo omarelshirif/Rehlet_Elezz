@@ -20,14 +20,15 @@ from .models import SourceKey
 DEALAPP, HARAJ = "dealapp", "haraj"
 
 # label: what the sync page calls the source. setting: where its key came from before the
-# page had a field, still used until one is saved there. use: what the key is for.
+# page had a field, still used until one is saved there. use: what the key is for. needed:
+# whether anything reads the key; the page shows a source that needs none as a note, not a box.
 SOURCES = {
     DEALAPP: {
-        "label": "ديل أب", "setting": "DEALAPP_TOKEN",
+        "label": "ديل أب", "setting": "DEALAPP_TOKEN", "needed": True,
         "use": "سحب الإعلانات والطلبات وأرقام العملاء من ديل أب",
     },
     HARAJ: {
-        "label": "حراج", "setting": None,
+        "label": "حراج", "setting": None, "needed": False,
         "use": "غير مستخدم: أرقام حراج تُسحب من نافذة «حراج المنصة» بعد تسجيل الدخول فيها، وسحب الإعلانات والطلبات يعمل بدونه",
     },
 }
@@ -91,6 +92,7 @@ def key_status(source, row=None) -> dict:
         "source": source,
         "label": SOURCES[source]["label"],
         "use": SOURCES[source]["use"],
+        "needed": SOURCES[source]["needed"],
         # "page": saved on the sync page. "environment": still the one from the .env file.
         "origin": "page" if saved else ("environment" if value else None),
         "saved_at": row.saved_at if saved else None,

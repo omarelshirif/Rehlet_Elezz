@@ -74,7 +74,7 @@ class FillCustomerPhonesTests(TestCase):
         (method, url), kwargs = self.request.call_args
         self.assertEqual((method, url), ("PATCH", f"https://api.dealapp.sa/production/request/{1:024x}/communication-interaction"))
         self.assertEqual(kwargs["json"]["type"], "WHATSAPP")
-        self.assertIn("تم سحبه: 1", output)
+        self.assertIn("سُحب 1", output)
 
     def test_closed_and_chat_only_requests_are_not_contacted(self):
         make_request(1), make_request(2), make_request(3)
@@ -84,19 +84,19 @@ class FillCustomerPhonesTests(TestCase):
             reply(410),
         ])
         self.assertEqual([call.args[0] for call in self.request.call_args_list], ["GET"] * 3)
-        self.assertIn("طلب مغلق: 2", output)
-        self.assertIn("شات فقط: 1", output)
+        self.assertIn("طلب مغلق 2", output)
+        self.assertIn("شات فقط 1", output)
 
     def test_a_number_on_another_dealapp_customer_is_left_alone(self):
         request = make_request(1)
         Customer.objects.create(name="آخر", phone="0562354842", external_id="another-account")
-        self.assertIn("الرقم لعميل آخر: 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
+        self.assertIn("الرقم لعميل آخر 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
         self.assertIsNone(Customer.objects.get(pk=request.customer_id).phone)
 
     def test_a_number_already_on_file_joins_the_request_to_that_customer(self):
         request = make_request(1)
         ours = Customer.objects.create(name="آخر", phone="0562354842")
-        self.assertIn("تم سحبه: 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
+        self.assertIn("سُحب 1", self._run([PAGE, reply(200, {"phone": "0562354842"})]))
         request.refresh_from_db()
         self.assertEqual(request.customer_id, ours.pk)
 
@@ -104,7 +104,7 @@ class FillCustomerPhonesTests(TestCase):
         for number in range(1, 6):
             make_request(number)
         output = self._run([PAGE, reply(400), PAGE, reply(200, {"phone": "0"}), PAGE, httpx.ConnectError("x")])
-        self.assertIn("3 مرات ورا بعض", output)
+        self.assertIn("3 مرات متتالية", output)
         self.assertEqual(self.request.call_count, 6)
 
     def test_a_rate_limit_waits_then_carries_on_and_repeated_ones_stop(self):
@@ -112,7 +112,7 @@ class FillCustomerPhonesTests(TestCase):
         self._run([reply(429), PAGE, reply(429), reply(200, {"phone": "0562354842"})])
         self.assertEqual(Customer.objects.get(pk=request.customer_id).phone, "+966562354842")
         make_request(2)
-        self.assertIn("بيطلب نهدّي", self._run([reply(429)] * 3))
+        self.assertIn("طلب ديل أب التمهل", self._run([reply(429)] * 3))
 
     def test_the_daily_limit_counts_what_was_already_pulled(self):
         Customer.objects.create(name="اليوم", phone="0500000002", phone_pulled_at=timezone.now())
@@ -132,7 +132,13 @@ class FillCustomerPhonesTests(TestCase):
 
     def test_a_refused_token_ends_the_run(self):
         make_request(1)
-        self.assertIn("رفض التوكن", self._run([reply(403)]))
+        self.assertIn("رفض ديل أب مفتاح الحساب", self._run([reply(401)]))
+
+    def test_a_403_with_a_key_still_in_date_is_the_view_limit_not_the_key(self):
+        make_request(1)
+        output = self._run([reply(403)])
+        self.assertIn("حد المشاهدات", output)
+        self.assertNotIn("رفض ديل أب مفتاح الحساب", output)
 
     def test_chat_only_and_closed_requests_are_remembered_and_a_failure_is_not(self):
         chat, closed, failed = make_request(1), make_request(2), make_request(3)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import EmployeeFilePicker from "@/components/EmployeeFilePicker";
 import type { PropertyVideo } from "@/lib/types";
 
 // DRF reports errors per field, e.g. {videos: ["..."]}.
@@ -22,12 +23,12 @@ export default function PropertyVideosEditor({
   const [error, setError] = useState("");
   const endpoint = `/api/employee/properties/${propertyId}/videos`;
 
-  const add = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const add = async (files: File[]) => {
+    if (files.length === 0) return;
     setBusy(true);
     setError("");
     const form = new FormData();
-    Array.from(files).forEach((file) => form.append("videos", file));
+    files.forEach((file) => form.append("videos", file));
     try {
       const res = await fetch(endpoint, { method: "POST", body: form });
       const data = await res.json().catch(() => null);
@@ -70,7 +71,7 @@ export default function PropertyVideosEditor({
                 type="button"
                 disabled={busy}
                 onClick={() => remove(video.id)}
-                className="absolute top-2 left-2 bg-red-600 text-white text-xs font-medium rounded-lg px-2 py-1 disabled:opacity-50"
+                className="absolute top-2 end-2 bg-red-600 text-white text-xs font-medium rounded-lg px-2 py-1 disabled:opacity-50"
               >
                 حذف
               </button>
@@ -81,20 +82,16 @@ export default function PropertyVideosEditor({
       <label htmlFor="add-videos" className="block text-sm font-medium text-slate-600 mb-1">
         إضافة فيديو
       </label>
-      <input
+      <EmployeeFilePicker
         id="add-videos"
-        type="file"
         accept="video/mp4,video/quicktime,video/webm,video/3gpp,.mp4,.mov,.m4v,.3gp,.webm"
-        multiple
+        buttonLabel="اختيار الفيديو"
+        note={busy ? "جارِ الرفع…" : "يُرفع فور اختياره"}
         disabled={busy}
-        onChange={(e) => {
-          void add(e.target.files);
-          e.target.value = "";
-        }}
-        className="field w-full"
+        onPick={(files) => void add(files)}
       />
       <p className="text-xs text-slate-500 font-normal mt-1">
-        {busy ? "جارٍ الرفع…" : "حتى 5 فيديوهات، وبحد أقصى 100 ميجا للفيديو (MP4 أو MOV)"}
+        حتى 5 فيديوهات، وبحد أقصى 100 ميجا للفيديو (MP4 أو MOV)
       </p>
       {error && (
         <p role="alert" className="text-red-600 text-sm font-medium mt-2">

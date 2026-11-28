@@ -1,49 +1,33 @@
+import { Suspense } from "react";
 import Link from "next/link";
-import BrandLogo from "@/components/BrandLogo";
-import EmployeeNavLinks, { type EmployeeAlerts } from "@/components/EmployeeNavLinks";
+import PlatformLogo from "@/components/PlatformLogo";
+import EmployeeNavLinks from "@/components/EmployeeNavLinks";
 import LogoutButton from "@/components/LogoutButton";
-import { apiServerFetch, getStoredUsername } from "@/lib/api-server";
-
-const NO_ALERTS: EmployeeAlerts = {
-  new_matches: 0,
-  new_owner_matches: 0,
-  new_broker_matches: 0,
-  new_requests: 0,
-  new_properties: 0,
-  new_owner_properties: 0,
-  new_broker_properties: 0,
-  new_inquiries: 0,
-  new_customers: 0,
-  failed_syncs: 0,
-};
-
-// The badges are a convenience, so a failure here must not take the page down.
-async function getAlerts(): Promise<EmployeeAlerts> {
-  try {
-    return await apiServerFetch("/employee/alerts/");
-  } catch {
-    return NO_ALERTS;
-  }
-}
+import { getEmployeeAlerts, getStoredUsername } from "@/lib/api-server";
 
 export default async function EmployeeNav() {
-  const [username, alerts] = await Promise.all([getStoredUsername(), getAlerts()]);
+  const [username, alerts] = await Promise.all([getStoredUsername(), getEmployeeAlerts()]);
 
   return (
-    <aside className="bg-navy text-white lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex flex-col gap-4 p-4 z-40">
-      <BrandLogo href="/employee" onDark />
-      <nav className="lg:flex-1 lg:overflow-y-auto min-w-0">
-        <EmployeeNavLinks alerts={alerts} />
-      </nav>
-      <div className="flex lg:flex-col lg:items-stretch items-center justify-between gap-2 border-t border-white/10 pt-3 text-sm">
-        <span className="text-slate-400 px-3 truncate">{username}</span>
-        <div className="flex lg:flex-col items-center lg:items-stretch gap-1">
-          <Link href="/" className="px-3 py-2 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white transition">
-            الموقع العام
-          </Link>
-          <LogoutButton className="px-3 py-2 rounded-lg text-right text-red-300 hover:bg-white/5 transition" />
-        </div>
-      </div>
+    <aside className="z-40 bg-navy text-white lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0">
+      {/* The links read the address to light the current one, which waits for the request. */}
+      <Suspense fallback={null}>
+        <EmployeeNavLinks
+          alerts={alerts}
+          brand={<PlatformLogo href="/employee" onDark />}
+          footer={
+            <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-3 text-sm lg:flex-col lg:items-stretch">
+              <span className="truncate px-3 text-slate-400">{username}</span>
+              <div className="flex items-center gap-1 lg:flex-col lg:items-stretch">
+                <Link href="/" className="rounded-lg px-3 py-2 text-slate-300 transition hover:bg-white/5 hover:text-white">
+                  الموقع العام
+                </Link>
+                <LogoutButton className="rounded-lg px-3 py-2 text-start text-red-300 transition hover:bg-white/5" />
+              </div>
+            </div>
+          }
+        />
+      </Suspense>
     </aside>
   );
 }

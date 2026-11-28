@@ -1,15 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SESSION_ENDED_STATUS, SessionEndedNote } from "@/components/EmployeeFormNotes";
 import SyncCityPicker from "@/components/SyncCityPicker";
 import SyncPhonePulls from "@/components/SyncPhonePulls";
 import SyncSourceKeys from "@/components/SyncSourceKeys";
 import SyncTaskRow from "@/components/SyncTaskRow";
-import { isManualTask, MANUAL_TASKS, type ManualTask, type SyncStatus } from "@/lib/sync";
+import { isManualTask, MANUAL_TASKS, timeAgo, timeUntil, type ManualTask, type SyncStatus } from "@/lib/sync";
 
 const STATUS_REFRESH_MS = 30_000;
 
 type PerTask<T> = Record<ManualTask, T>;
+/** Whether the last read of the status worked; the panel keeps showing the last one that did. */
+type Reading = "ok" | "failed" | "session-ended";
 
 const NOTHING_RUNNING: PerTask<boolean> = {
   ads: false, requests: false, aqar: false, marketing: false, haraj: false, wasalt: false, propertyfinder: false,
@@ -29,9 +32,37 @@ function errorText(data: unknown): string {
   return "لم يتم استلام رد من الخادم";
 }
 
-export default function SyncPanel() {
-  const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [now, setNow] = useState(0);
+const DOTS = { running: "bg-emerald-500", stopped: "bg-red-500", unknown: "bg-slate-300" } as const;
+
+/** What the schedule is doing, as the scheduler itself reports it: not the setting alone,
+ * which stays "on" while the window that runs the scheduler is closed. */
+function scheduleLine(status: SyncStatus, now: number): { state: keyof typeof DOTS; text: string } {
+  if (!status.background_enabled) return { state: "stopped", text: "السحب التلقائي متوقف" };
+  const every = `السحب التلقائي كل ${status.interval_minutes} دقيقة`;
+  const scheduler = status.scheduler;
+  if (!scheduler) return { state: "unknown", text: every };
+  if (!scheduler.alive) {
+    return {
+      state: "stopped",
+      text: `${every}، لكن المجدول لم يعمل منذ أكثر من 5 دقائق. تأكد أن نافذة المنصة تعمل على هذا الجهاز`,
+    };
+  }
+  const next = timeUntil(scheduler.next_cycle_at, now);
+  // A cycle whose time has come starts on the scheduler's next round, within a minute or two.
+  const cycle = next ? `الدورة القادمة ${next}` : scheduler.next_cycle_at ? "الدورة القادمة تبدأ خلال لحظات" : "";
+  return { state: "running", text: [`${every} · المجدول يعمل`, cycle].filter(Boolean).join(" · ") };
+}
+
+interface Props {
+  /** The status as the page read it on the server, and when, so the panel opens filled in. */
+  initialStatus: SyncStatus;
+  initialNow: number;
+}
+
+export default function SyncPanel({ initialStatus, initialNow }: Props) {
+  const [status, setStatus] = useState(initialStatus);
+  const [now, setNow] = useState(initialNow);
+  const [reading, setReading] = useState<Reading>("ok");
   const [running, setRunning] = useState(NOTHING_RUNNING);
   const [logs, setLogs] = useState(NO_LOGS);
   const [openLogs, setOpenLogs] = useState(NOTHING_RUNNING);
@@ -44,25 +75,25 @@ export default function SyncPanel() {
   const refreshStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/employee/sync/status");
-      if (!res.ok) return;
+      if (!res.ok) {
+        setReading(res.status === SESSION_ENDED_STATUS ? "session-ended" : "failed");
+        return;
+      }
       setStatus((await res.json()) as SyncStatus);
       setNow(Date.now());
+      setReading("ok");
     } catch {
-      // Keep showing the last known status until the next refresh.
+      setReading("failed");
     }
   }, []);
 
   useEffect(() => {
-    const first = setTimeout(refreshStatus, 0);
     const timer = setInterval(refreshStatus, STATUS_REFRESH_MS);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, [refreshStatus]);
 
   const isBusy = (task: ManualTask) =>
-    running[task] || status?.tasks.find((row) => row.task === task)?.status === "running";
+    running[task] || status.tasks.find((row) => row.task === task)?.status === "running";
 
   const appendLog = (task: ManualTask, chunk: string) => {
     setLogs((prev) => ({ ...prev, [task]: prev[task] + chunk }));
@@ -120,42 +151,63 @@ export default function SyncPanel() {
   };
 
   const allBusy = MANUAL_TASKS.every((task) => isBusy(task) || queued[task]);
+  const schedule = scheduleLine(status, now);
+  const lastPass = status.scheduler?.last_match_pass_at ?? null;
 
   return (
     <div className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="page-title">مزامنة البيانات</h2>
-          {status && (
-            <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
-              <span className="flex items-center gap-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${status.background_enabled ? "bg-emerald-500" : "bg-red-500"}`}
-                  aria-hidden="true"
-                />
-                {status.background_enabled
-                  ? `السحب التلقائي كل ${status.interval_minutes} دقيقة`
-                  : "السحب التلقائي متوقف"}
+          <h1 className="page-title">مزامنة البيانات</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+            <span className="flex items-center gap-2">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${DOTS[schedule.state]}`} aria-hidden="true" />
+              {schedule.text}
+            </span>
+            {lastPass && (
+              <span>
+                آخر حساب للتوافقات: {timeAgo(lastPass, now)}
+                {status.scheduler?.last_match_pass_ok === false && (
+                  <span className="font-medium text-red-600"> (لم يكتمل)</span>
+                )}
               </span>
-              {status.pending_matches > 0 && (
-                <span>{status.pending_matches.toLocaleString("en-US")} في انتظار المطابقة</span>
-              )}
-            </p>
-          )}
+            )}
+            {status.pending_matches > 0 && (
+              <span>{status.pending_matches.toLocaleString("en-US")} في انتظار حساب التوافقات</span>
+            )}
+          </p>
         </div>
         <button
           type="button"
           onClick={() => void runAll()}
-          disabled={allBusy || !status}
+          disabled={allBusy}
           className="btn btn-accent text-sm hover:opacity-90 disabled:cursor-not-allowed"
         >
           {allBusy ? "جارِ سحب الكل" : "اسحب الكل الآن"}
         </button>
       </div>
 
+      {reading !== "ok" && (
+        <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+          {reading === "session-ended" ? (
+            <SessionEndedNote
+              what="انتهت جلسة الدخول، فتوقف تحديث حالة السحب."
+              then="، ثم عد إلى هنا واضغط «إعادة المحاولة»."
+            />
+          ) : (
+            <p role="alert" className="font-medium text-red-600">
+              تعذر تحديث حالة السحب. المعروض هو آخر ما وصل، وقد لا يكون الحالي.
+            </p>
+          )}
+          <button type="button" onClick={() => void refreshStatus()} className="btn btn-outline btn-sm">
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
       <SyncCityPicker onSaved={refreshStatus} />
-      {status && <SyncSourceKeys keys={status.keys} onChanged={refreshStatus} />}
-      {status && <SyncPhonePulls pulls={status.phone_pulls} />}
+      <SyncSourceKeys keys={status.keys} onChanged={refreshStatus} />
+      <SyncPhonePulls pulls={status.phone_pulls} />
 
       <div className="card mt-4 overflow-x-auto">
         <table className="w-full text-start">
@@ -171,14 +223,7 @@ export default function SyncPanel() {
             </tr>
           </thead>
           <tbody>
-            {!status && (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-sm text-slate-500">
-                  جارِ تحميل حالة السحب...
-                </td>
-              </tr>
-            )}
-            {status?.tasks.map((row) => {
+            {status.tasks.map((row) => {
               const task = row.task;
               if (!isManualTask(task)) return null;
               return (
@@ -188,6 +233,7 @@ export default function SyncPanel() {
                   now={now}
                   runningHere={running[task]}
                   queuedHere={queued[task]}
+                  waitingInCycle={row.waiting === true}
                   log={logs[task]}
                   logOpen={openLogs[task]}
                   onRun={() => void runTask(task)}
@@ -195,12 +241,14 @@ export default function SyncPanel() {
                 />
               );
             })}
-            {status?.automatic.map((row) => <SyncTaskRow key={row.task} task={row} now={now} />)}
+            {status.automatic.map((row) => (
+              <SyncTaskRow key={row.task} task={row} now={now} waitingInCycle={row.waiting === true} />
+            ))}
           </tbody>
         </table>
       </div>
 
-      {status && status.cities.length > 0 && (
+      {status.cities.length > 0 && (
         <p className="mt-3 text-xs text-slate-500">
           كل سحب يشمل {status.cities.join(" و")}: آخر 30 يومًا في أول مرة، وبعدها الجديد فقط.
           وصلت يأخذ الأحدث تحديثًا في كل مرة، بحد أقصى 800 إعلان من كل قسم.

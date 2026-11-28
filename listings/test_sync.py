@@ -100,6 +100,8 @@ class PendingMatchTests(TestCase):
 
     def test_failed_pass_leaves_rows_queued(self):
         prop = self._property()
+        # Matched as it arrived, so it is queued again the way an edit queues it.
+        Property.objects.update(matched_at=None)
         with mock.patch.object(matcher, "_match_rows", side_effect=RuntimeError("locked")):
             with self.assertRaises(RuntimeError):
                 matcher.run_pending_matches()

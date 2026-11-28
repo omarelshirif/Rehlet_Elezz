@@ -145,7 +145,7 @@ class PropertyFinderSyncTests(TestCase):
         self.assertEqual((rented.purpose, rented.property_type, rented.price_value, rented.rent_period), ("للإيجار", "دور", 84_000, "annual"))
         self.assertEqual(Property.objects.count(), 2)
         self.assertEqual(self.photos.call_count, 2)
-        self.assertIn("جديد: 2 | محدّث: 0 | بلا نوع أو غرض واضح: 1", output)
+        self.assertIn("إعلانات بروبرتي فايندر: جديد 2، محدّث 0، بلا نوع أو غرض واضح 1", output)
 
     def test_a_saved_listing_enters_matching(self):
         request_obj = PropertyRequest.objects.create(
@@ -181,7 +181,7 @@ class PropertyFinderSyncTests(TestCase):
             Property.objects.create(title="t", external_id=external_id, city=city, source_checked_at=seen)
         _, output = self.run_sync({(RIYADH, "sale"): [[listing(1)]]})
         self.assertEqual(set(Property.objects.filter(is_active=False).values_list("external_id", flat=True)), {"pf-7"})
-        self.assertIn("انتهى: 1", output)
+        self.assertIn("انتهى 1", output)
 
     def test_nothing_is_taken_out_when_a_list_was_cut_short_or_the_run_only_looked_for_new_ones(self):
         long_ago = timezone.now() - sync_propertyfinder.ENDED_AFTER - timedelta(hours=1)
@@ -189,7 +189,7 @@ class PropertyFinderSyncTests(TestCase):
         with mock.patch.object(sync_propertyfinder, "MAX_FULL_PAGES", 1):
             _, output = self.run_sync({(RIYADH, "sale"): [[listing(1)], [listing(2)]]})
         self.assertTrue(Property.objects.get(external_id="pf-7").is_active)
-        self.assertIn("قوائم وصلت لحد الصفحات: 1", output)
+        self.assertIn("قوائم بلغت حد الصفحات 1", output)
         self.run_sync({(RIYADH, "sale"): [[listing(1)]]})  # Within a day of the full reading.
         self.assertTrue(Property.objects.get(external_id="pf-7").is_active)
 
@@ -197,7 +197,7 @@ class PropertyFinderSyncTests(TestCase):
         SyncCity.objects.filter(name=JEDDAH).update(is_selected=True)
         asked, output = self.run_sync({(RIYADH, "sale"): [[listing(1)]]})
         self.assertIn((JEDDAH, "sale", 1), asked)
-        self.assertIn("مدن غير موجودة في الموقع: 1", output)
+        self.assertIn("مدن غير موجودة في الموقع 1", output)
         self.assertIsNone(SyncProgress.objects.get(task="propertyfinder", city__name=JEDDAH).checkpoint)
         self.assertIsNotNone(SyncProgress.objects.get(task="propertyfinder", city=self.riyadh).checkpoint)
 

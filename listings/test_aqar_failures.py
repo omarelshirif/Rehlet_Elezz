@@ -91,7 +91,7 @@ class AqarFailureMessageTests(SimpleTestCase):
     def test_empty_answer_is_named_too(self):
         command = _command()
         self.assertFalse(_run(lambda request: httpx.Response(200, json={"data": None}), self._window(command)))
-        self.assertIn("رد فاضي", command.failure)
+        self.assertIn("رد فارغ", command.failure)
 
     def test_an_older_detail_problem_is_not_blamed_for_a_later_empty_page(self):
         command = _command()

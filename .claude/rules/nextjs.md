@@ -5,7 +5,11 @@ paths:
 
 # Next.js App Router Standards (Rehlet Elezz frontend)
 
-Applies to `frontend/app/` once it's scaffolded. Root layout must set `lang="ar" dir="rtl"` and load the Tajawal font — this isn't optional per-page styling, it's the whole app's default direction.
+Applies to `frontend/app/` (Next.js 16.3, App Router, React 19, Tailwind 4). Read `frontend/AGENTS.md` first: this Next.js differs from older versions, and its own docs are in `frontend/node_modules/next/dist/docs/`.
+
+The root layout (`app/layout.tsx`) sets `lang="ar" dir="rtl"` and loads IBM Plex Sans Arabic through `next/font/google` as the one family for everything — this isn't optional per-page styling, it's the whole app's default direction and face.
+
+What the frontend really has, so a review doesn't flag what isn't there: no `zod` or any validation library, no test runner, no `middleware.ts`/`proxy.ts`. Dependencies are `next`, `react`, `react-dom` only.
 
 ## Server vs Client Components
 
@@ -25,7 +29,7 @@ import { InquiryForm } from './InquiryForm'
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const property = await fetch(`${process.env.DJANGO_API_URL}/api/properties/${id}/`).then(r => r.json())
+  const property = await fetch(`${process.env.API_BASE_URL}/api/properties/${id}/`).then(r => r.json())
   return (
     <div dir="rtl">
       <h1>{property.title}</h1>
@@ -47,7 +51,7 @@ export function InquiryForm({ propertyId }: { propertyId: number }) {
 ### Server Components — public data (safe to call Django directly, server-to-server)
 ```tsx
 export default async function PropertiesPage() {
-  const data = await fetch(`${process.env.DJANGO_API_URL}/api/properties/`, {
+  const data = await fetch(`${process.env.API_BASE_URL}/api/properties/`, {
     next: { revalidate: 3600 } // Cache for 1 hour
   }).then(r => r.json())
   return <PropertyGrid properties={data.results} />
@@ -59,8 +63,10 @@ export default async function PropertiesPage() {
 import { cookies } from 'next/headers'
 
 export default async function EmployeeDashboardPage() {
-  const token = (await cookies()).get('access_token')?.value
-  const data = await fetch(`${process.env.DJANGO_API_URL}/api/employee/dashboard/`, {
+  // The cookie names are `access` and `refresh` (lib/auth-cookies.ts); lib/api-server.ts
+  // wraps this, with the refresh on a 401. Use it rather than reading the cookie by hand.
+  const token = (await cookies()).get('access')?.value
+  const data = await fetch(`${process.env.API_BASE_URL}/api/employee/dashboard/`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   }).then(r => r.json())
@@ -85,31 +91,21 @@ fetch(url, { cache: 'no-store' })
 import { NextRequest, NextResponse } from 'next/server'
 
 export async function GET(request: NextRequest) {
-  const djangoRes = await fetch(`${process.env.DJANGO_API_URL}/api/properties/`)
+  const djangoRes = await fetch(`${process.env.API_BASE_URL}/api/properties/`)
   return NextResponse.json(await djangoRes.json(), { status: djangoRes.status })
 }
 ```
 
-### Always Validate Input
+### Validate Input by Hand
+No validation library is installed (no `zod`), and Django's serializers are what decides whether data is valid. A Route Handler checks only what it uses itself before forwarding: that the body is JSON, and that an id in the path is a number.
 ```ts
-import { z } from 'zod'
-
-const schema = z.object({
-  city: z.string().min(1),
-})
-
 export async function POST(request: NextRequest) {
-  const body = await request.json()
-  const result = schema.safeParse(body)
-
-  if (!result.success) {
-    return NextResponse.json(
-      { error: result.error.flatten() },
-      { status: 400 }
-    )
+  const body: unknown = await request.json().catch(() => null)
+  if (typeof body !== 'object' || body === null) {
+    return NextResponse.json({ detail: 'البيانات غير صالحة' }, { status: 400 })
   }
 
-  // forward validated data to Django
+  // forward to Django, which validates the fields and answers with its own errors
 }
 ```
 
@@ -132,7 +128,7 @@ export async function POST(request: NextRequest) {
 - Fetching in Client Components when a Server Component works
 - Missing error boundaries
 - Missing loading states
-- Exposing `DJANGO_API_URL` or any secret as `NEXT_PUBLIC_*`
+- Exposing a secret as `NEXT_PUBLIC_*` (the server reads `API_BASE_URL`; `NEXT_PUBLIC_API_BASE_URL` exists only for the two public forms that call Django from the browser)
 - Not using `next/image` for images
-- Not using `next/font` for the Tajawal font
+- Loading a font any other way than `next/font` (the family is IBM Plex Sans Arabic)
 - A page that omits `dir="rtl"` inheritance (check it isn't accidentally overridden to `ltr`)

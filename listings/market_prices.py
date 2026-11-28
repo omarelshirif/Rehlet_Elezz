@@ -10,7 +10,12 @@ import statistics
 import time
 from collections import Counter
 
-from .matcher import MONTHLY_RENT_CEILING, PER_METRE_CEILING, canonical_property_type, norm_text, purpose_group
+# district_name and district_key are the matcher's: one rule for what a district is called,
+# whoever asks. They are read from here too, as they always were.
+from .matcher import (
+    MONTHLY_RENT_CEILING, PER_METRE_CEILING, canonical_property_type, district_key, district_name, norm_text,
+    priced_by_the_metre, purpose_group,
+)
 from .models import CityIndicator, DistrictDeal, DistrictQuarterPrice, DistrictRent, DistrictSupply, Property
 from .rega import DUPLEX, FLAT, FLOOR, LAND, VILLA
 
@@ -18,8 +23,15 @@ from .rega import DUPLEX, FLAT, FLOOR, LAND, VILLA
 MIN_DEALS = 10
 # And fewer listings than this say too little about what a district is asking.
 MIN_LISTINGS = 5
-# Within this of the average an asking price is called close to it.
+# Within this of the average an asking price for a square metre is called close to it.
 NEAR = 0.10
+# A year's rent is for the whole home, and the average is across homes of every size: among
+# the flats now up for rent, three rooms ask about a quarter more than two and two about two
+# fifths more than one. So a rent is called close within a wider reach than a price per metre.
+NEAR_RENT = 0.25
+# (fewer deals, contracts or listings than this, how much wider "close" is): a small sample's
+# average moves with every deal added to it, and ten deals can't carry "above the market" at 11%.
+SMALL_SAMPLES = ((20, 0.10), (40, 0.05))
 # The newest quarters a district is read over: a year of deals.
 QUARTERS = 4
 # A price per metre outside these is a slip in the listing (a price in thousands, a rent).
@@ -27,18 +39,6 @@ LOWEST_PER_METRE, HIGHEST_PER_METRE = 100, 100_000
 # Further from the average than this either way and the listing's own figures are the odd ones.
 WIDEST_RATIO = 5
 CACHE_SECONDS = 600
-# The word a district's name comes after in a listing ("حي الياسمين", "شارع حائل حي ظهرة لبن").
-# "ضاحية" is no such word: ضاحية نمار and نمار are two districts.
-DISTRICT_WORD = "حي"
-# The side of a district, the way some listings write it: the way the Authority does.
-SIDE_SPELLINGS = {
-    "الغربيه": "الغربي", "الشرقيه": "الشرقي", "الشماليه": "الشمالي", "الجنوبيه": "الجنوبي", "الوسطي": "الاوسط",
-}
-# A whole name the way some listings write it: the way the Authority does.
-OTHER_SPELLINGS = {"المغرزات": "مغرزات", "غبيره": "غبيرا", "مطار الملك خالد": "مطار الملك خالد الدولي"}
-# Longer than this, or on more than one line, and a listing's "district" is a piece of its
-# advert's text, not a name.
-LONGEST_NAME = 50
 # A listing's type, the way the matcher spells it: the Authority's kind of unit. A type that
 # is more than one unit (فيلا مع شقة) or another use of land (أرض تجارية) has no figure.
 UNIT_TYPE_OF = {
@@ -58,41 +58,8 @@ MONTH_NAMES = (
 )
 
 _cache = {"at": 0.0, "table": None}
-_asking_cache = {"at": 0.0, "table": None}
+_asking_cache = {"at": 0.0, "table": None, "values": None}
 _contracts_cache = {"at": 0.0, "table": None}
-
-
-def district_name(value):
-    """The district's own name out of what a listing gives as its district: without the street
-    before it ("شارع حائل حي ظهرة لبن"), the word "حي" and a source's number after it
-    ("الخير صلبوخ حريملاء 6973784"). "" when the value is no name at all."""
-    text = str(value or "").strip()
-    if not text or len(text) > LONGEST_NAME or "\n" in text or text[0].isdigit():
-        return ""
-    words = text.split()
-    spelled = [norm_text(word) for word in words]
-    # What comes after the last "حي" that has a name after it.
-    marks = [at for at, word in enumerate(spelled[:-1]) if word == DISTRICT_WORD]
-    if marks:
-        words = words[marks[-1] + 1:]
-    while len(words) > 1 and words[-1].isdigit():
-        words = words[:-1]
-    return " ".join(words)
-
-
-def district_key(name):
-    """A district's name the way both the listings and the Authority can be looked up by:
-    the name alone (see district_name), in the matcher's letters, with the spellings listings
-    differ on brought to one."""
-    words = norm_text(district_name(name)).split()
-    if not words:
-        return ""
-    words[-1] = SIDE_SPELLINGS.get(words[-1], words[-1])
-    key = " ".join(words)
-    # الصفا / الصفاء, الشفا / الشفاء: one district either way.
-    if len(key) > 3 and key.endswith("ء"):
-        key = key[:-1]
-    return OTHER_SPELLINGS.get(key, key)
 
 
 def forget():
@@ -167,6 +134,8 @@ def _listing_tables():
     rows = (
         Property.objects.filter(is_active=True, hidden_by_staff=False, price_value__gt=0, duplicate_of__isnull=True)
         .exclude(district="").exclude(district__isnull=True)
+        # In no order: the model's default one would sort every listing by a date with no index.
+        .order_by()
         .values_list("city", "district", "purpose", "property_type", "price_value", "area", "rent_period")
     )
     prices, spellings, cities = {"sale": {}, "rent": {}}, {}, {}
@@ -188,21 +157,40 @@ def _listing_tables():
         prices[group].setdefault(key, {}).setdefault(unit_type, []).append(asking)
         spellings.setdefault(key, Counter())[name] += 1
         cities.setdefault(key, city)
-    tables = {}
+    tables, counted = {}, {}
     for group, by_district in prices.items():
         table = tables[group] = {}
         for key, by_unit in by_district.items():
             figures = {}
             for unit_type, values in by_unit.items():
-                kept = _without_far_ones(values)
+                kept = counted[(group, *key, unit_type)] = _without_far_ones(values)
                 figures[unit_type] = {
                     "average": round(sum(kept) / len(kept)),
                     "listings": len(kept),
                     "enough": len(kept) >= MIN_LISTINGS,
                 }
             table[key] = {"city": cities[key], "district": spellings[key].most_common(1)[0][0], "figures": figures}
-    _asking_cache.update(at=time.monotonic(), table=tables)
+    _asking_cache.update(at=time.monotonic(), table=tables, values=counted)
     return tables
+
+
+def _asked_by_the_others(listing, group, unit_type, asking):
+    """(average, listings, district) of what the listing's kind asks in its district with the
+    listing itself left out, or None when fewer than MIN_LISTINGS others are up. A listing
+    judged against an average it is part of pulls the average towards itself: with five
+    listings it was a fifth of what it was measured by."""
+    key = (norm_text(listing.city), district_key(listing.district))
+    asked = _listing_tables()[group].get(key)
+    values = _asking_cache["values"].get((group, *key, unit_type))
+    if not asked or not values:
+        return None
+    total, count = sum(values), len(values)
+    among_them = listing.is_active and not listing.hidden_by_staff and listing.duplicate_of_id is None
+    if among_them and asking in values:
+        total, count = total - asking, count - 1
+    if count < MIN_LISTINGS:
+        return None
+    return total / count, count, asked["district"]
 
 
 def asking_table():
@@ -445,11 +433,11 @@ def per_metre(price, area, by_the_metre=False):
     `by_the_metre`: a small price is already for one metre, the way land is often priced."""
     if not price or price <= 0:
         return None
-    if price < PER_METRE_CEILING:
-        # Nothing sells whole for this little.
-        if not by_the_metre:
-            return None
+    if priced_by_the_metre(price, by_the_metre):
         asking = float(price)
+    elif price < PER_METRE_CEILING:
+        # Nothing sells whole for this little.
+        return None
     elif area and area > 0:
         asking = price / float(area)
     else:
@@ -462,58 +450,69 @@ def asking_per_metre(listing, by_the_metre=False):
     return per_metre(listing.price_value, listing.area, by_the_metre)
 
 
-def _verdict(ratio):
-    return "near" if abs(ratio - 1) <= NEAR else "above" if ratio > 1 else "below"
+def near_reach(measure, count):
+    """How far from the average an asking figure is still called close to it: wider for a
+    year's rent than for a square metre, and wider the fewer deals the average rests on."""
+    usual = NEAR_RENT if measure == "year" else NEAR
+    return usual + next((wider for fewer_than, wider in SMALL_SAMPLES if count < fewer_than), 0)
+
+
+def _note(basis, measure, asking, average, count, period, district, kind):
+    ratio = asking / average
+    if not 1 / WIDEST_RATIO <= ratio <= WIDEST_RATIO:
+        return None
+    close = abs(ratio - 1) <= near_reach(measure, count)
+    return {
+        "basis": basis, "measure": measure,
+        "average": round(average),
+        "asking": round(asking),
+        "difference": round((ratio - 1) * 100),
+        "verdict": "near" if close else "above" if ratio > 1 else "below",
+        "deals": count,
+        "period": period,
+        "district": district,
+        "kind": kind,
+    }
 
 
 def _rent_note(listing):
     """A listing for rent beside what its own kind rents for a year in its district: by the
-    Ejar network's contracts where there are enough of them, else by the listings now up."""
+    Ejar network's contracts where there are enough of them, else by the other listings now
+    up. Neither average knows a home's size, and the note's `kind` says so."""
     unit_type = RENT_UNIT_TYPE_OF.get(canonical_property_type(listing.property_type))
-    if unit_type is None:
+    asking = yearly_rent(listing.price_value, listing.rent_period)
+    if unit_type is None or asking is None:
         return None
-    key = (norm_text(listing.city), district_key(listing.district))
-    contracts = contracts_table().get(key)
+    kind = f"{RENT_KIND_LABELS[unit_type]} بكل مساحاتها"
+    contracts = contracts_table().get((norm_text(listing.city), district_key(listing.district)))
     figure = contracts["figures"].get(unit_type) if contracts else None
     if figure and figure["enough"]:
-        basis, average, count, period, district = "contracts", figure["average"], figure["deals"], contracts["period"], contracts["district"]
-    else:
-        asked = rent_table().get(key)
-        figure = asked["figures"].get(unit_type) if asked else None
-        if not figure or not figure["enough"]:
-            return None
-        basis, average, count, period, district = "listings", figure["average"], figure["listings"], "", asked["district"]
-    asking = yearly_rent(listing.price_value, listing.rent_period)
-    if asking is None:
+        return _note(
+            "contracts", "year", asking, figure["average"], figure["deals"], contracts["period"],
+            contracts["district"], kind,
+        )
+    others = _asked_by_the_others(listing, "rent", unit_type, asking)
+    if others is None:
         return None
-    ratio = asking / average
-    if not 1 / WIDEST_RATIO <= ratio <= WIDEST_RATIO:
-        return None
-    return {
-        "basis": basis, "measure": "year",
-        "average": average,
-        "asking": round(asking),
-        "difference": round((ratio - 1) * 100),
-        "verdict": _verdict(ratio),
-        "deals": count,
-        "period": period,
-        "district": district,
-        "kind": RENT_KIND_LABELS[unit_type],
-    }
+    average, count, district = others
+    return _note("listings", "year", asking, average, count, "", district, kind)
 
 
 def market_for(listing):
     """{"basis", "measure", "average", "asking", "difference", "verdict", "deals", "period",
     "district", "kind"} for a listing whose kind has enough to compare with in its district,
     else None. `difference` is the listing against the average in percent, and `verdict` is
-    "above", "below" or "near".
+    "above", "below" or "near" (see near_reach for how near).
 
-    A listing for sale is read against the Authority's deals (`basis` "deals"), a square
-    metre against a square metre (`measure` "metre"); `deals` is how many and `period` when.
+    A listing for sale is read a square metre against a square metre (`measure` "metre"):
+    against the Authority's deals where its district has enough of them (`basis` "deals",
+    `deals` how many, `period` when), else against what the platform's other listings of its
+    kind ask there (`basis` "listings", `deals` the listings, `period` empty): asking
+    prices, not deals, and the note must say so.
     A listing for rent is read a year's rent against a year's rent (`measure` "year"):
     against the Ejar network's contracts where its district has enough of them (`basis`
     "contracts", `deals` the contracts, `period` their year), else against the platform's
-    own listings for rent (`basis` "listings", `deals` the listings, `period` empty)."""
+    other listings for rent (`basis` "listings", `deals` the listings, `period` empty)."""
     if not listing.district:
         return None
     group = purpose_group(listing.purpose)
@@ -522,26 +521,15 @@ def market_for(listing):
     if group != "sale":
         return None
     unit_type = unit_type_of(listing)
-    if unit_type is None:
-        return None
-    found = _table().get((norm_text(listing.city), district_key(listing.district), unit_type))
-    if not found or found[0] < MIN_DEALS:
-        return None
-    deals, average, district, period = found
-    asking = asking_per_metre(listing, by_the_metre=unit_type == LAND)
+    asking = asking_per_metre(listing, by_the_metre=unit_type == LAND) if unit_type else None
     if asking is None:
         return None
-    ratio = asking / average
-    if not 1 / WIDEST_RATIO <= ratio <= WIDEST_RATIO:
+    found = _table().get((norm_text(listing.city), district_key(listing.district), unit_type))
+    if found and found[0] >= MIN_DEALS:
+        deals, average, district, period = found
+        return _note("deals", "metre", asking, average, deals, period, district, KIND_LABELS[unit_type])
+    others = _asked_by_the_others(listing, "sale", unit_type, asking)
+    if others is None:
         return None
-    return {
-        "basis": "deals", "measure": "metre",
-        "average": round(average),
-        "asking": round(asking),
-        "difference": round((ratio - 1) * 100),
-        "verdict": _verdict(ratio),
-        "deals": deals,
-        "period": period,
-        "district": district,
-        "kind": KIND_LABELS[unit_type],
-    }
+    average, count, district = others
+    return _note("listings", "metre", asking, average, count, "", district, KIND_LABELS[unit_type])

@@ -1,12 +1,22 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
-import type { PropertyDetail, StaffMember } from "@/lib/types";
+import type { PropertyDetail, RequestFormOptions, StaffMember } from "@/lib/types";
 import EditForm, { type EditField } from "@/components/EditForm";
 import PropertyImagesEditor from "@/components/PropertyImagesEditor";
 import PropertyVideosEditor from "@/components/PropertyVideosEditor";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "تعديل عقار" };
+
+/** The list the listing is found in, to return to once it is deleted. */
+function listOf(property: PropertyDetail): string {
+  if (property.listing_kind === "owner") return "/employee/owner-properties";
+  if (property.listing_kind === "broker") return "/employee/broker-properties";
+  return `/employee/properties?type=${property.is_agency_property ? "agency" : "customer"}`;
+}
 
 export default async function EditPropertyPage({
   params,
@@ -21,7 +31,22 @@ export default async function EditPropertyPage({
     if (err instanceof ApiServerError && err.status === 404) notFound();
     throw err;
   }
-  const staff = await employeeFetch<StaffMember[]>("/employee/staff/");
+  const [staff, options] = await Promise.all([
+    employeeFetch<StaffMember[]>("/employee/staff/"),
+    // The same cities and districts the request forms choose from: one spelling of a
+    // district on both sides is what lets a request find the listing.
+    employeeFetch<RequestFormOptions>("/employee/request-options/"),
+  ]);
+  // What the listing has now stays choosable even when the menus don't list it.
+  const menu = (choices: readonly string[], current: string | null | undefined) =>
+    [...new Set([current ?? "", ...choices])]
+      .filter((choice) => choice || !current)
+      .map((choice) => ({ value: choice, label: choice || "اختر" }));
+  // Someone who no longer works here can't be chosen, but stays shown while the listing is still theirs.
+  const formerManager =
+    property.manager != null && !staff.some((member) => member.id === property.manager)
+      ? [{ value: String(property.manager), label: `${property.manager_name ?? "موظف سابق"} (حسابه معطَّل)` }]
+      : [];
 
   const fields: EditField[] = [
     { name: "title", label: "العنوان", wide: true },
@@ -36,11 +61,30 @@ export default async function EditPropertyPage({
       ],
     },
     { name: "property_type", label: "نوع العقار" },
-    { name: "price_display", label: "السعر" },
+    { name: "price_display", label: "السعر", type: "price" },
     { name: "area", label: "المساحة (م²)", type: "number" },
-    { name: "city", label: "المدينة" },
-    { name: "district", label: "الحي" },
-    { name: "region", label: "المنطقة" },
+    {
+      name: "city",
+      label: "المدينة",
+      type: "select",
+      blankAsText: true,
+      options: menu(options.cities.map((city) => city.name), property.city),
+    },
+    {
+      name: "district",
+      label: "الحي",
+      type: "select",
+      blankAsText: true,
+      choicesBy: { field: "city", choices: options.districts },
+      hint: "تغيير المدينة يفرّغ الحي، لأن لكل مدينة أحياءها.",
+    },
+    {
+      name: "region",
+      label: "المنطقة",
+      type: "select",
+      blankAsText: true,
+      options: menu(options.regions, property.region),
+    },
     { name: "street", label: "الشارع" },
     { name: "rooms", label: "الغرف", type: "number" },
     { name: "bathrooms", label: "دورات المياه", type: "number" },
@@ -57,12 +101,20 @@ export default async function EditPropertyPage({
       type: "select",
       options: [
         { value: "", label: "غير مسند" },
+        ...formerManager,
         ...staff.map((member) => ({ value: String(member.id), label: member.name })),
       ],
+      hint: formerManager.length > 0 ? "المسؤول الحالي حسابه معطَّل: اختر موظفًا آخر أو «غير مسند»." : undefined,
     },
     { name: "description", label: "الوصف", type: "textarea", wide: true },
     { name: "features", label: "المميزات", type: "textarea", wide: true },
-    { name: "is_agency_property", label: "عقار خاص بالوكالة", type: "checkbox" },
+    {
+      name: "is_agency_property",
+      label: "عقار خاص بالوكالة",
+      type: "checkbox",
+      hint:
+        "فعّلها فقط لعقار تسوّقه الوكالة نفسها: يُعرض للزوار وللموظفين تحت «عقاراتنا»، ويظهر عليه اسم الشخص المسؤول ورقمه إن كُتبا. لا تفعّلها لإعلان مسحوب من مصدر آخر.",
+    },
   ];
 
   const initial = {
@@ -109,9 +161,15 @@ export default async function EditPropertyPage({
           initial={initial}
           endpoint={`/api/employee/properties/${id}`}
           afterSave={`/employee/properties/${id}`}
-          afterDelete="/employee/properties?type=customer"
+          afterDelete={listOf(property)}
           deleteLabel="حذف العقار"
-          deleteConfirm="هل تريد حذف هذا العقار؟ لن يظهر للزوار ولا في المطابقات."
+          // A listing added by hand is removed for good; a synced one is only hidden, since
+          // the next sync would bring a deleted one back.
+          deleteConfirm={
+            property.external_id
+              ? "هل تريد حذف هذا العقار؟ سيُخفى عن الزوار ومن التوافقات، ويمكن إرجاعه من تبويب «المحذوفة»."
+              : "هل تريد حذف هذا العقار؟ هذا عقار مضاف يدويًا: سيُحذف نهائيًا مع صوره وتوافقاته وسجل ما أُرسل، ولا يمكن إرجاعه."
+          }
         />
         <PropertyImagesEditor propertyId={property.id} initialImages={property.editable_images ?? []} />
         <PropertyVideosEditor propertyId={property.id} initialVideos={property.videos ?? []} />

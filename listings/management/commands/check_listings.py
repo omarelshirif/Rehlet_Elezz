@@ -14,7 +14,7 @@ import time
 from datetime import timedelta
 
 import httpx
-from django.conf import settings
+from django.core.cache import cache
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.db.models import Exists, F, OuterRef, Q
@@ -23,10 +23,12 @@ from django.utils import timezone
 from listings.management.commands.sync_ads import listing_date
 from listings.management.commands.sync_ads_aqar import AQAR_USER_AGENT, GRAPHQL_URL, aqar_listing_date
 from listings.management.commands.sync_requests import client_identity, request_details
+from listings.customers import reachable_q
 from listings.maps import aqar_location, dealapp_location
 from listings.matcher import MIN_VISIBLE_SCORE, _chunks
 from listings.models import Customer, Property, PropertyMatch, PropertyRequest
 from listings.source_keys import DEALAPP, get_key
+from listings.sync_runner import result_line
 from listings.wasalt import USER_AGENT as WASALT_USER_AGENT
 
 AQAR_NOT_FOUND = "الإعلان غير موجود"
@@ -38,13 +40,20 @@ CLOSED_REQUEST_STATUSES = ("CLOSED", "EXPIRED", "CANCEL", "DELETE", "REJECT")
 ENDED, LIVE, UNKNOWN, STOP = "ended", "live", "unknown", "stop"
 
 RECHECK_AFTER = timedelta(days=1)
+# A row whose answer can't be read is not stamped, so it stayed at the head of the queue and
+# was asked about again every hour while the rows behind it waited. It now sits out for a
+# while, longer each time in a row: by how many unreadable answers it has given.
+UNKNOWN_WAITS = (timedelta(hours=6), timedelta(hours=12), timedelta(days=1), timedelta(days=2))
+# More of a batch than this unreadable and it is the source that is down, not the rows.
+MAX_UNKNOWN_SHARE = 0.5
+MOST_ROWS_SITTING_OUT = 5000
 # If most of a batch looks ended, the source changed and not the listings.
 MAX_ENDED_SHARE = 0.8
 MIN_BATCH_FOR_SHARE_CHECK = 10
 
 
 class Command(BaseCommand):
-    help = "يفحص الإعلانات المسحوبة ويخفي اللي انتهى منها عند المصدر"
+    help = "يفحص الإعلانات المسحوبة ويخفي ما انتهى منها عند المصدر"
 
     # DealApp limits ad views per minute and the ads sync shares that limit. `minutes` is the
     # longest a source is asked in one run: the whole run has to end inside the hour, or the
@@ -55,6 +64,8 @@ class Command(BaseCommand):
         "dealapp": {"model": Property, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0, "minutes": 24},
         "dealapp_requests": {"model": PropertyRequest, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0, "minutes": 24},
     }
+    # What each is called on the sync page.
+    LABELS = {"aqar": "عقار", "wasalt": "وصلت", "dealapp": "إعلانات ديل أب", "dealapp_requests": "طلبات ديل أب"}
     # This much of a batch goes to listings that could be sent to a customer today (see _batch).
     SENDABLE_SHARE = 2 / 3
 
@@ -63,6 +74,8 @@ class Command(BaseCommand):
         # Dates the source sent while being asked whether a listing is still up. Older
         # listings were saved before the date was kept, and this fills it without new requests.
         self.found_details = {}
+        # What each source's batch came to, for the run's last line.
+        self.checked_notes = {}
 
     def handle(self, *args, **options):
         """Aqar and Wasalt in one thread, DealApp in another: they are different sites, each
@@ -73,8 +86,11 @@ class Command(BaseCommand):
             chain.start()
         for chain in chains:
             chain.join()
+        # The two threads end in no set order, so the run's result is written here, once.
+        summary = result_line("فحص الإعلانات عند مصادرها", *(self.checked_notes.get(source) for source in self.SOURCES))
         if problems:
-            raise CommandError(" | ".join(problems))
+            raise CommandError(" | ".join([*problems, summary]))
+        self.stdout.write(summary)
 
     def _run(self, chain, problems):
         try:
@@ -121,16 +137,63 @@ class Command(BaseCommand):
             rows = rows.filter(is_agency_property=False, listing_kind=Property.AD)
         rows = rows.exclude(source_checked_at__gte=due).order_by(F("source_checked_at").asc(nulls_first=True))
         size = config["batch"]
+        sitting_out = set(self._sitting_out(source, model))
+
+        def head(queryset, count):
+            """The first `count` rows that aren't sitting out. They are at the head of the
+            queue, so that many more are read and they are stepped over."""
+            pairs = queryset.values_list("id", "external_id")[:count + len(sitting_out)]
+            return [pair for pair in pairs if pair[0] not in sitting_out][:count]
+
         if model is not Property:
-            return list(rows.values_list("id", "external_id")[:size])
+            return head(rows, size)
         sendable = Exists(PropertyMatch.objects.filter(
             property=OuterRef("pk"), match_score__gte=MIN_VISIBLE_SCORE, request__is_active=True,
-            request__customer__phone__isnull=False,
-        ))
-        first = list(rows.filter(sendable).values_list("id", "external_id")[:round(size * self.SENDABLE_SHARE)])
-        rest = rows.exclude(id__in=[pk for pk, _ in first]).values_list("id", "external_id")[:size - len(first)]
+        ).filter(reachable_q("request__customer__")))
+        first = head(rows.filter(sendable), round(size * self.SENDABLE_SHARE))
         # The rest of the batch is the longest unchecked of all, so no listing waits for ever.
-        return first + list(rest)
+        return first + head(rows.exclude(id__in=[pk for pk, _ in first]), size - len(first))
+
+    @staticmethod
+    def _unknown_key(source):
+        return f"check-listings-unknown:{source}"
+
+    @staticmethod
+    def _born(model, ids):
+        """When each row was saved first, which tells a row from another that later took its id."""
+        return {pk: created.timestamp() for pk, created in model.objects.filter(pk__in=ids).values_list("pk", "created_at")}
+
+    def _unreadable(self, source, model):
+        """{row id: (unreadable answers in a row, when it may be asked again, when the row was
+        saved first)} for every row whose last answer couldn't be read. Kept in the cache: a
+        restart only asks them once more."""
+        noted = cache.get(self._unknown_key(source)) or {}
+        born = self._born(model, noted) if noted else {}
+        return {pk: entry for pk, entry in noted.items() if born.get(pk) == entry[2]}
+
+    def _sitting_out(self, source, model):
+        """Those of them whose wait isn't over yet."""
+        now = time.time()
+        return {pk: entry for pk, entry in self._unreadable(source, model).items() if entry[1] > now}
+
+    def _note_unknown(self, source, model, results):
+        """Rows that gave an answer are back in the queue's normal order; rows that gave none
+        sit out, unless most of the batch gave none."""
+        kept = self._unreadable(source, model)
+        unknown = [pk for pk, result in results.items() if result == UNKNOWN]
+        for pk in results:
+            if pk not in unknown:
+                kept.pop(pk, None)
+        if unknown and len(unknown) <= len(results) * MAX_UNKNOWN_SHARE:
+            now = time.time()
+            for pk, born in self._born(model, unknown).items():
+                times = kept.get(pk, (0,))[0] + 1
+                wait = UNKNOWN_WAITS[min(times, len(UNKNOWN_WAITS)) - 1]
+                kept[pk] = (times, now + wait.total_seconds(), born)
+            # The soonest to come back are dropped first if the list ever grows this long.
+            for pk in sorted(kept, key=lambda row: kept[row][1])[:max(0, len(kept) - MOST_ROWS_SITTING_OUT)]:
+                del kept[pk]
+        cache.set(self._unknown_key(source), kept, UNKNOWN_WAITS[-1].total_seconds() * 2)
 
     def _check_source(self, source, check):
         results = {}
@@ -143,17 +206,20 @@ class Command(BaseCommand):
             checked[pk] = external_id
             result = check(external_id)
             if result == STOP:
-                self.stdout.write(self.style.WARNING(f"⏸️ {source}: حد الطلبات، الباقي في الدورة التالية."))
+                self.stdout.write(self.style.WARNING(f"⏸️ {self.LABELS[source]}: بلغنا حد الطلبات، والباقي في الدورة التالية."))
                 break
             results[pk] = result
             time.sleep(config["delay"])
 
+        self._note_unknown(source, config.get("model", Property), results)
         ended = [pk for pk, result in results.items() if result == ENDED]
         answered = [pk for pk, result in results.items() if result != UNKNOWN]
         if len(answered) >= MIN_BATCH_FOR_SHARE_CHECK and len(ended) / len(answered) > MAX_ENDED_SHARE:
             for external_id in checked.values():
                 self.found_details.pop(external_id, None)
-            raise CommandError(f"{source}: {len(ended)} من {len(answered)} إعلان بدا منتهيًا، تم التجاهل لأن النسبة غير طبيعية")
+            raise CommandError(
+                f"{self.LABELS[source]}: بدا {len(ended)} من {len(answered)} منتهيًا، فتُجوهلت النتيجة لأن النسبة غير طبيعية"
+            )
 
         now = timezone.now()
         model = config.get("model", Property)
@@ -171,7 +237,12 @@ class Command(BaseCommand):
                 model.objects.filter(id=pk).update(**details)
             if location:
                 model.objects.filter(Q(location_url__isnull=True) | Q(location_url=""), id=pk).update(location_url=location)
-        self.stdout.write(f"🔎 {source}: فحص {len(answered)} | انتهى {len(ended)}")
+        unreadable = len(results) - len(answered)
+        self.checked_notes[source] = (
+            f"{self.LABELS[source]} فُحص {len(answered)} وانتهى {len(ended)}"
+            + (f" وبلا إجابة مقروءة {unreadable}" if unreadable else "")
+        )
+        self.stdout.write(self.checked_notes[source])
 
     def _check_aqar(self, client, external_id):
         try:

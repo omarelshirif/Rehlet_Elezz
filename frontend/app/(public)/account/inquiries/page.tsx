@@ -1,13 +1,16 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Pagination from "@/components/Pagination";
 import { accountListFetch } from "@/lib/api-server";
 import type { FilterOption, MyInquiry, Paginated } from "@/lib/types";
 import ListFilters from "@/components/ListFilters";
 import { pickListFilters } from "@/lib/list-filters";
+import { formatDate } from "@/components/SourceDate";
 
 const FILTERS = ["status", "date_from", "date_to"] as const;
 type InquiryOptions = { statuses: (FilterOption & { label: string })[] };
 
+export const metadata: Metadata = { title: "استفساراتي" };
 export const dynamic = "force-dynamic";
 
 export default async function MyInquiriesPage({
@@ -67,7 +70,7 @@ export default async function MyInquiriesPage({
             </div>
             <p className="text-sm text-slate-600 font-normal whitespace-pre-line">{inquiry.message}</p>
             <p className="text-xs text-slate-500 font-normal mt-2">
-              {new Date(inquiry.created_at).toLocaleDateString("ar-EG")}
+              <time dateTime={inquiry.created_at}>{formatDate(inquiry.created_at)}</time>
             </p>
           </div>
         ))}

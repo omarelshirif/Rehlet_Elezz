@@ -2,6 +2,7 @@
 from django.db.models import Case, CharField, Count, F, Q, Value, When
 from django.db.models.functions import TruncDate
 
+from listings.customers import TYPE_OF_IDENTITY, reachable_q
 from listings.models import Customer
 
 from .match_filters import _choices, _counted, _day, _number
@@ -17,7 +18,13 @@ SOURCE = Case(
     default=Value(DEALAPP),
     output_field=CharField(),
 )
-HAS_PHONE = Q(phone__isnull=False) & ~Q(phone='')
+HAS_PHONE = reachable_q()
+# The kind the pages show (customers.shown_type), for filtering and counting by it.
+SHOWN_TYPE = Case(
+    *(When(identity=identity, then=Value(kind)) for identity, kind in TYPE_OF_IDENTITY.items()),
+    default=F('customer_type'),
+    output_field=CharField(),
+)
 
 
 def filter_customer_list(queryset, params):
@@ -29,7 +36,7 @@ def filter_customer_list(queryset, params):
     if sources := _choices(params, 'source'):
         queryset = queryset.annotate(source=SOURCE).filter(source__in=sources)
     if kinds := _choices(params, 'customer_type'):
-        queryset = queryset.filter(customer_type__in=kinds)
+        queryset = queryset.annotate(shown_type=SHOWN_TYPE).filter(shown_type__in=kinds)
     if params.get('phone') in ('yes', 'no'):
         queryset = queryset.filter(HAS_PHONE if params.get('phone') == 'yes' else ~HAS_PHONE)
     for name, lookup in (('count_min', 'requests_count__gte'), ('count_max', 'requests_count__lte')):
@@ -56,7 +63,7 @@ def customer_filter_options():
     return {
         'identities': _counted((value or 'none', count) for value, count in grouped(F('identity'))),
         'sources': _counted(grouped(SOURCE)),
-        'customer_types': _counted(grouped(F('customer_type'))),
+        'customer_types': _counted(grouped(SHOWN_TYPE)),
         'phones': [
             {'value': 'yes', 'count': with_phone},
             {'value': 'no', 'count': Customer.objects.count() - with_phone},

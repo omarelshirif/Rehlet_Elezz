@@ -4,10 +4,12 @@ import os
 import sys
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
 from django.db import close_old_connections
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -61,20 +63,44 @@ QUEUE = "queue"
 _waiting = set()
 
 
+# The queue's tasks whose turn hasn't come in the run under way. Replaced whole, never changed
+# in place: the sync page reads it from another thread.
+_queued = ()
+# What the sync page is told about the scheduler itself (see scheduler_status). Kept in this
+# process: it is the process that serves the page, and a restart starts it afresh.
+ALIVE_WITHIN = timedelta(minutes=5)
+_scheduler = {
+    "thread": None, "in_pass": False, "beat_at": None, "next_cycle_at": None, "match_at": None, "match_ok": None,
+}
+
+
+def _short_tasks():
+    """The queue's tasks, in the order it runs them."""
+    from .sync_runner import ALL_COMMANDS
+
+    return sorted((task for task in ALL_COMMANDS if task not in LONG_TASKS), key=lambda task: task != FIRST_IN_QUEUE)
+
+
 def _run_queue(tasks):
     """The short tasks, one after another. SQLite takes one writer at a time: a dozen syncs
     starting together spent the cycle waiting on each other and lost items to "database is
     locked". Each is claimed only when its turn comes, so the panel shows it waiting, not running."""
     from .sync_runner import claim_task, run_claimed_task
 
-    for task in tasks:
-        try:
-            if claim_task(task):
-                run_claimed_task(task)
-        except Exception:
-            # One task that can't even be claimed must not take the rest of the queue with it.
-            logger.exception("Sync queue could not run %s", task)
-            close_old_connections()
+    global _queued
+    tasks = list(tasks)
+    try:
+        for place, task in enumerate(tasks):
+            _queued = tuple(tasks[place + 1:])
+            try:
+                if claim_task(task):
+                    run_claimed_task(task)
+            except Exception:
+                # One task that can't even be claimed must not take the rest of the queue with it.
+                logger.exception("Sync queue could not run %s", task)
+                close_old_connections()
+    finally:
+        _queued = ()
 
 
 def start_sync_cycle():
@@ -102,15 +128,48 @@ def start_waiting_tasks():
     if QUEUE not in _waiting or (_queue_thread and _queue_thread.is_alive()):
         return  # The last cycle's queue is still going; its tasks keep their turn.
     _waiting.discard(QUEUE)
-    short = sorted((task for task in ALL_COMMANDS if task not in LONG_TASKS), key=lambda task: task != FIRST_IN_QUEUE)
-    _queue_thread = threading.Thread(target=_run_queue, args=(short,), name="sync-queue", daemon=True)
+    _queue_thread = threading.Thread(target=_run_queue, args=(_short_tasks(),), name="sync-queue", daemon=True)
     _queue_thread.start()
 
 
+def waiting_tasks():
+    """The tasks the current cycle owes and hasn't started: a long task whose last run is still
+    going, the queue's tasks its run hasn't reached, and every task of the queue while the
+    cycle's own queue waits for the last cycle's to end."""
+    # Copied in one step: the scheduler's thread changes the set while a page asks.
+    owed = set(_waiting)
+    waiting = (owed - {QUEUE}) | set(_queued)
+    if QUEUE in owed:
+        waiting.update(_short_tasks())
+    return waiting
+
+
 def run_matching_pass():
+    """One matching pass, with how it ended kept for the sync page: a pass that fails every
+    minute was invisible outside the log."""
     from .matcher import run_pending_matches
 
-    run_pending_matches()
+    try:
+        run_pending_matches()
+    except Exception:
+        _scheduler.update(match_at=timezone.now(), match_ok=False)
+        raise
+    _scheduler.update(match_at=timezone.now(), match_ok=True)
+
+
+def scheduler_status():
+    """What the sync page shows about the scheduler: whether this process's own scheduler is
+    going (its thread is up and began a pass in the last few minutes, or is in one now: a
+    matching pass after a rescore takes longer than that), when the next hourly cycle is due,
+    and when the last matching pass ended and how."""
+    thread, beat = _scheduler["thread"], _scheduler["beat_at"]
+    going = bool(thread and thread.is_alive() and beat)
+    return {
+        "alive": going and (_scheduler["in_pass"] or timezone.now() - beat <= ALIVE_WITHIN),
+        "next_cycle_at": _scheduler["next_cycle_at"],
+        "last_match_pass_at": _scheduler["match_at"],
+        "last_match_pass_ok": _scheduler["match_ok"],
+    }
 
 
 def run_forever():
@@ -120,10 +179,12 @@ def run_forever():
     next_sync = 0.0
     next_digest = 0.0
     interrupted_reset = False
+    _scheduler["thread"] = threading.current_thread()
     # This thread starts inside AppConfig.ready(): let Django finish loading first.
     time.sleep(STARTUP_DELAY_SECONDS)
     while True:
         close_old_connections()
+        _scheduler.update(in_pass=True, beat_at=timezone.now())
         try:
             if not interrupted_reset:
                 reset_interrupted_tasks()
@@ -132,6 +193,7 @@ def run_forever():
                 start_sync_cycle()
                 # Only after it worked, so a locked database retries next pass, not next hour.
                 next_sync = time.monotonic() + SYNC_INTERVAL_SECONDS
+                _scheduler["next_cycle_at"] = timezone.now() + timedelta(seconds=SYNC_INTERVAL_SECONDS)
             elif _waiting:
                 start_waiting_tasks()
             run_matching_pass()
@@ -141,6 +203,7 @@ def run_forever():
         except Exception:
             # A locked database or a network hiccup must not end the scheduler.
             logger.exception("Background sync pass failed")
+        _scheduler["in_pass"] = False
         time.sleep(MATCH_INTERVAL_SECONDS)
 
 

@@ -1,8 +1,6 @@
 import hashlib
 
-from rest_framework.exceptions import Throttled
 from rest_framework.throttling import SimpleRateThrottle
-from rest_framework.views import exception_handler
 
 
 class LoginUsernameThrottle(SimpleRateThrottle):
@@ -17,10 +15,3 @@ class LoginUsernameThrottle(SimpleRateThrottle):
             return None
         ident = hashlib.sha256(username.encode()).hexdigest()
         return self.cache_format % {'scope': self.scope, 'ident': ident}
-
-
-def api_exception_handler(exc, context):
-    response = exception_handler(exc, context)
-    if isinstance(exc, Throttled) and response is not None:
-        response.data = {'detail': 'عدد المحاولات كبير، يرجى المحاولة مرة أخرى لاحقاً.'}
-    return response

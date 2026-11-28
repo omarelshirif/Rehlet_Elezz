@@ -93,7 +93,7 @@ class HarajSyncTests(TestCase):
         self.assertEqual((prop.listing_kind, prop.advertiser_name, prop.link), (Property.AD, "seller", "https://haraj.com.sa/111/شقة/"))
         self.assertIsNotNone(prop.listed_at)
         self.photos.assert_called_once()
-        self.assertIn("جديد: 1 | محدّث: 0 | بلا نوع أو غرض واضح: 1 | طلبات «مطلوب»: جديد 1، محدّث 0 (قابل للمطابقة 1)", output)
+        self.assertIn("إعلانات حراج: جديد 1، محدّث 0، بلا نوع أو غرض واضح 1، طلبات «مطلوب» جديدة 1 ومحدّثة 0 (قابل للمطابقة 1)", output)
 
     def test_a_request_post_is_kept_as_a_customer_request_not_a_listing(self):
         wanted = post(
@@ -126,7 +126,7 @@ class HarajSyncTests(TestCase):
         self.assertTrue(PropertyMatch.objects.filter(request__external_id="haraj-5", property__external_id="1").exists())
         self.assertEqual(Customer.objects.filter(external_id="haraj-901").count(), 1)
         self.assertEqual(Customer.objects.get(external_id="haraj-901").requests.count(), 2)
-        self.assertIn("طلبات «مطلوب»: جديد 2، محدّث 0 (قابل للمطابقة 2)", output)
+        self.assertIn("طلبات «مطلوب» جديدة 2 ومحدّثة 0 (قابل للمطابقة 2)", output)
 
     def test_a_request_is_for_the_districts_its_text_names_not_where_it_was_posted(self):
         for number, district in enumerate(("الغدير", "المروج", "السلام", "النرجس"), start=1):
@@ -201,7 +201,7 @@ class HarajSyncTests(TestCase):
             Property.objects.create(title="t", external_id=external_id, city=city, source_checked_at=seen)
         _, output = self.run_sync({RIYADH: [[post(1)]]})
         self.assertEqual(set(Property.objects.filter(is_active=False).values_list("external_id", flat=True)), {"haraj-7"})
-        self.assertIn("انتهى: 1", output)
+        self.assertIn("انتهى 1", output)
 
     def test_the_daily_source_check_leaves_haraj_posts_alone(self):
         Property.objects.create(title="t", external_id="haraj-193510927", city=RIYADH)

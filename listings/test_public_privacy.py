@@ -152,3 +152,140 @@ class EmployeeInquiryInboxTests(APITestCase):
         self.client.force_authenticate(User.objects.create_user(username="plain2", password="pw12345678"))
         self.assertEqual(self.client.get("/api/employee/inquiries/").status_code, 403)
         self.assertEqual(self.client.patch(self.url, {"status": "closed"}, format="json").status_code, 403)
+
+
+# What only the staff's lists carry about a listing (see the review's item د-5).
+STAFF_LIST_FIELDS = {
+    "listing_kind", "commission_share", "manager", "manager_name", "source", "open_requests",
+    "duplicate_of", "image_count", "advert_image_count", "market", "district_market",
+}
+# Every filter and order the public list takes, with a value that keeps the listing below in it.
+PUBLIC_PARAMS = (
+    "", "q=secretville", "sort=-date", "sort=price", "sort=-area", "category=فلل وقصور", "property_type=فيلا",
+    "min_area=100&max_area=900", "min_rooms=2", "min_bathrooms=1", "district=الملقا", "city=الرياض",
+    "min_price=1&max_price=9000000", "purpose=للبيع",
+)
+
+
+class PublicListPrivacyTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        owner = Customer.objects.create(name="Owner Name", phone="0511111111")
+        self.prop = Property.objects.create(
+            title="secretville villa", external_id="broker-77", owner=owner, commission=100,
+            listing_kind=Property.BROKER, commission_share=50, license_number="7200123456",
+            advertiser_name="Advertiser Co", advertiser_phone="0522222222",
+            agent_name="Agent Name", agent_phone="0533333333", link="https://source.example/ad",
+            city="الرياض", district="الملقا", purpose="للبيع", property_type="فيلا",
+            price_display="1,500,000", area=300, rooms=4, bathrooms=3, image_count=2,
+        )
+        self.secrets = ("511111111", "0522222222", "0533333333", "Advertiser Co", "Agent Name", "Owner Name",
+                        "source.example", "broker-77", '"commission', '"listing_kind')
+
+    def _assert_nothing_private(self, response, where):
+        self.assertEqual(response.status_code, 200, where)
+        body = response.content.decode()
+        for secret in self.secrets:
+            self.assertNotIn(secret, body, (where, secret))
+
+    def test_the_list_carries_no_staff_field_under_any_filter_or_order(self):
+        for params in PUBLIC_PARAMS:
+            response = self.client.get(f"/api/properties/?source=all&{params}")
+            self._assert_nothing_private(response, params)
+            self.assertEqual(response.data["count"], 1, params)
+            self.assertEqual((PRIVATE_FIELDS | STAFF_LIST_FIELDS) & set(response.data["results"][0]), set(), params)
+
+    def test_the_filter_menus_carry_none_either(self):
+        for params in PUBLIC_PARAMS:
+            response = self.client.get(f"/api/properties/filters/?source=all&{params}")
+            self._assert_nothing_private(response, params)
+            self.assertEqual(
+                sorted(response.data["filter_options"]), ["categories", "cities", "districts", "purposes", "types"], params,
+            )
+        self._assert_nothing_private(self.client.get("/api/property-requests/options/"), "request options")
+
+    def test_the_search_reads_nothing_a_visitor_may_not_see(self):
+        for query in ("Advertiser", "Agent", "Owner", "0522222222", "broker-77", "7200123456", "source.example"):
+            self.assertEqual(self.client.get("/api/properties/", {"source": "all", "q": query}).data["count"], 0, query)
+
+    def test_the_staffs_own_filters_do_nothing_for_a_visitor(self):
+        Property.objects.create(title="ended", external_id="2", is_active=False, image_count=1)
+        Property.objects.create(title="hidden", external_id="3", hidden_by_staff=True, image_count=1)
+        Property.objects.create(title="repeat", external_id="4", duplicate_of=self.prop, image_count=1)
+        for params in ("ended=yes", "active=no", "hidden=1", "repeats=yes", "no_price=yes", "no_photos=yes",
+                       "kind=owner", "type=agency", "assigned=none"):
+            response = self.client.get(f"/api/properties/?source=all&{params}")
+            self.assertEqual([row["id"] for row in response.data["results"]], [self.prop.id], params)
+
+    def test_a_signed_in_visitors_own_lists_are_as_public(self):
+        user = User.objects.create_user(username="visitor", password="pw12345678")
+        self.client.force_authenticate(user)
+        self.client.post("/api/me/favorites/", {"property": self.prop.id})
+        response = self.client.get("/api/me/favorites/")
+        self._assert_nothing_private(response, "favorites")
+        self.assertEqual((PRIVATE_FIELDS | STAFF_LIST_FIELDS) & set(response.data["results"][0]), set())
+
+    def test_a_visitors_request_cannot_set_what_is_the_staffs(self):
+        response = self.client.post("/api/property-requests/", {
+            "request_type": "شراء", "property_category": "فلل وقصور", "property_type": "فيلا", "city": "الرياض",
+            "district": "الملقا", "customer_name": "Visitor", "customer_phone": "0500000001", "min_rooms": 3,
+            "customer_note": "note", "staff_notes": "mine", "assigned_to": 1, "is_serious": True, "is_active": False,
+            "hidden_by_staff": True, "external_id": "x", "link": "https://evil.example",
+        }, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertNotIn("customer_phone", response.data)
+        saved = self.prop.matches.get().request
+        self.assertEqual((saved.min_rooms, saved.customer_note), (3, "note"))
+        self.assertEqual(
+            (saved.staff_notes, saved.assigned_to, saved.is_serious, saved.is_active, saved.hidden_by_staff,
+             saved.external_id, saved.link),
+            ("", None, False, True, False, None, None),
+        )
+
+    # What the second wave added to what a visitor can fetch.
+
+    def test_the_photo_count_is_of_the_photos_shown_and_says_nothing_of_the_hidden_ones(self):
+        for status in ("", "ad", "failed"):
+            self.prop.images.create(image=f"properties/images/{status or 'new'}.jpg", clean_status=status)
+        response = self.client.get("/api/properties/?source=all")
+        self._assert_nothing_private(response, "photo count")
+        row = response.data["results"][0]
+        self.assertEqual(row["photo_count"], 1)
+        self.assertEqual((PRIVATE_FIELDS | STAFF_LIST_FIELDS) & set(row), set())
+
+    def test_an_ended_listing_tells_only_where_and_what_it_was(self):
+        Property.objects.filter(pk=self.prop.pk).update(is_active=False)
+        response = self.client.get(f"/api/properties/{self.prop.id}/")
+        self.assertEqual(response.status_code, 410)
+        self.assertEqual(sorted(response.data), ["city", "detail", "district", "ended", "property_type", "purpose"])
+        for secret in (*self.secrets, "secretville", "1,500,000", "7200123456"):
+            self.assertNotIn(secret, response.content.decode(), secret)
+
+    def test_a_listing_the_staff_deleted_tells_nothing_at_all(self):
+        self.prop.hidden_by_staff = True
+        self.prop.save()
+        response = self.client.get(f"/api/properties/{self.prop.id}/")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(response.data), ["detail"])
+
+    def test_the_answer_to_a_new_request_carries_its_number_and_nothing_of_the_staffs(self):
+        response = self.client.post("/api/property-requests/", {
+            "request_type": "شراء", "property_category": "فلل وقصور", "property_type": "فيلا", "city": "الرياض",
+            "district": "الملقا", "customer_name": "Visitor", "customer_phone": "0500000001",
+        }, format="json")
+        self.assertEqual(response.status_code, 201)
+        saved = self.prop.matches.get().request
+        self.assertEqual(response.data["id"], saved.id)
+        body = response.content.decode()
+        for secret in (*self.secrets, "0500000001", "500000001"):
+            self.assertNotIn(secret, body, secret)
+        staff_only = {
+            "staff_notes", "assigned_to", "customer", "external_id", "link", "is_serious", "hidden_by_staff",
+            "source_ended_at", "unmatchable_reason", "visible_matches", "matches",
+        }
+        self.assertEqual(staff_only & set(response.data), set())
+
+    def test_the_staffs_list_keeps_them(self):
+        self.client.force_authenticate(User.objects.create_user(username="s9", password="pw12345678", is_staff=True))
+        row = self.client.get("/api/employee/properties/?kind=broker").data["results"][0]
+        self.assertEqual((row["listing_kind"], row["commission_share"]), ("broker", 50))

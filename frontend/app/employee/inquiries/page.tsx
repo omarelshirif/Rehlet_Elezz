@@ -1,41 +1,98 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { employeeListFetch } from "@/lib/api-server";
-import type { Inquiry, Paginated } from "@/lib/types";
+import { INQUIRY_STATUS_LABELS, type Inquiry, type InquiryStatus, type Paginated } from "@/lib/types";
 import InquiryStatusSelect from "@/components/InquiryStatusSelect";
 import ListSearch from "@/components/ListSearch";
 import Pagination from "@/components/Pagination";
 import CustomerLink from "@/components/CustomerLink";
+import EmployeePhoneLinks from "@/components/EmployeePhoneLinks";
+import { formatDate } from "@/components/SourceDate";
+import { hrefWith } from "@/lib/list-params";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "الاستفسارات" };
+
+function isStatus(value: string | undefined): value is InquiryStatus {
+  return value !== undefined && value in INQUIRY_STATUS_LABELS;
+}
+
+/** The list with how many inquiries have each status, under the search and the listing chosen. */
+type InquiriesPage = Paginated<Inquiry> & {
+  filter_options?: { statuses?: { value: string; count: number }[] };
+};
 
 export default async function EmployeeInquiriesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; q?: string }>;
+  searchParams: Promise<{ page?: string; q?: string; status?: string; property?: string }>;
 }) {
   const sp = await searchParams;
-  const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
   const q = sp.q || "";
+  const status = isStatus(sp.status) ? sp.status : undefined;
+  // One listing's inquiries, as its own page links to them.
+  const property = sp.property && /^\d+$/.test(sp.property) ? sp.property : undefined;
+  const page = Number(sp.page) > 0 ? Number(sp.page) : 1;
+  const keep = { q, status, property };
 
   const query = new URLSearchParams({ page: String(page) });
   if (q) query.set("q", q);
-  const data = await employeeListFetch<Paginated<Inquiry>>(
+  if (status) query.set("status", status);
+  if (property) query.set("property", property);
+  const data = await employeeListFetch<InquiriesPage>(
     `/employee/inquiries/?${query.toString()}`,
     page,
     "/employee/inquiries",
     sp
   );
+  const counts = new Map(data.filter_options?.statuses?.map((option) => [option.value, option.count]));
+  const statusTabs: { value: InquiryStatus | undefined; label: string }[] = [
+    { value: undefined, label: "الكل" },
+    ...Object.entries(INQUIRY_STATUS_LABELS).map(([value, label]) => ({ value: value as InquiryStatus, label })),
+  ];
+  const listHref = (params: Record<string, string | undefined>) =>
+    `/employee/inquiries${hrefWith(params).replace(/^\?$/, "")}`;
 
   return (
     <div className="container mx-auto px-4 py-10">
       <div className="mb-6">
         <h1 className="page-title">الاستفسارات</h1>
         <p className="text-slate-500 font-normal">
-          {data.count} استفسار من زوار الموقع
+          {data.count.toLocaleString("en-US")} استفسار من زوار الموقع
+          {status && ` بحالة «${INQUIRY_STATUS_LABELS[status]}»`}
         </p>
+        {property && (
+          <p className="mt-2 text-sm text-slate-600">
+            استفسارات عقار واحد:{" "}
+            <Link href={`/employee/properties/${property}`} className="font-medium text-navy underline">
+              {data.results[0]?.property_title || `عقار رقم ${property}`}
+            </Link>
+            <Link href={listHref({ q, status })} className="ms-3 font-medium text-navy underline">
+              عرض استفسارات كل العقارات
+            </Link>
+          </p>
+        )}
       </div>
 
-      <ListSearch placeholder="ابحث بالعميل أو رقمه أو العقار أو الرسالة..." q={q} />
+      <div className="flex flex-wrap gap-3 mb-6">
+        {statusTabs.map((tab) => {
+          const count = tab.value ? counts.get(tab.value) : undefined;
+          return (
+            <Link
+              key={tab.label}
+              href={listHref({ ...keep, status: tab.value })}
+              aria-current={tab.value === status ? "page" : undefined}
+              className={`tab ${tab.value === status ? "is-on" : ""}`}
+            >
+              {tab.label}
+              {count !== undefined && ` (${count.toLocaleString("en-US")})`}
+            </Link>
+          );
+        })}
+      </div>
+
+      <ListSearch placeholder="ابحث بالعميل أو رقمه أو العقار أو الرسالة..." q={q} keep={{ status, property }} />
 
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
@@ -54,13 +111,9 @@ export default async function EmployeeInquiriesPage({
                 <td className="p-4 font-medium text-slate-800">
                   <CustomerLink customer={{ id: inquiry.customer, name: inquiry.customer_name }} />
                   {inquiry.customer_phone && (
-                    <a
-                      href={`tel:${inquiry.customer_phone}`}
-                      className="block text-xs text-slate-500 font-normal hover:text-navy"
-                      dir="ltr"
-                    >
-                      {inquiry.customer_phone}
-                    </a>
+                    <div className="text-xs text-slate-500 font-normal">
+                      <EmployeePhoneLinks phone={inquiry.customer_phone} />
+                    </div>
                   )}
                 </td>
                 <td className="p-4">
@@ -75,7 +128,7 @@ export default async function EmployeeInquiriesPage({
                   {inquiry.message}
                 </td>
                 <td className="p-4 text-slate-500 whitespace-nowrap">
-                  {new Date(inquiry.created_at).toLocaleDateString("ar-EG")}
+                  <time dateTime={inquiry.created_at}>{formatDate(inquiry.created_at)}</time>
                 </td>
                 <td className="p-4">
                   <InquiryStatusSelect
@@ -88,7 +141,7 @@ export default async function EmployeeInquiriesPage({
             {data.results.length === 0 && (
               <tr>
                 <td colSpan={5} className="p-8 text-center text-slate-500 font-medium">
-                  لا توجد استفسارات
+                  {status ? `لا توجد استفسارات بحالة «${INQUIRY_STATUS_LABELS[status]}»` : "لا توجد استفسارات"}
                 </td>
               </tr>
             )}
@@ -103,7 +156,7 @@ export default async function EmployeeInquiriesPage({
         count={data.count}
         totalPages={data.total_pages}
         pageSize={data.page_size}
-        searchParams={{ q }}
+        searchParams={keep}
       />
     </div>
   );

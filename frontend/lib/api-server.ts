@@ -13,6 +13,7 @@
 //    Route Handler request comes along — the request itself still succeeds
 //    with the freshly-refreshed token).
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -145,7 +146,6 @@ export async function employeeFetch<T>(
   }
 }
 
-/** Raw (non-JSON) authenticated fetch, for piping the streaming sync endpoint. */
 /**
  * employeeFetch for a paged list. Lists shrink as listings end, so a saved page
  * number can stop existing: that goes to the first page instead of an error page.
@@ -170,6 +170,7 @@ export async function employeeListFetch<T>(
   }
 }
 
+/** Raw (non-JSON) authenticated fetch, for piping the streaming sync endpoint. */
 export async function apiServerFetchRaw(
   path: string,
   init: RequestInit = {}
@@ -200,22 +201,89 @@ export async function apiServerFetchRaw(
  * NextResponse is passed in because this module is shared with Server Components.
  */
 export async function proxyEmployeeWrite(
-  Response: typeof import("next/server").NextResponse,
+  // Named apart from the global Response, which the return type means.
+  NextResponse: typeof import("next/server").NextResponse,
   path: string,
   method: "PATCH" | "DELETE" | "POST",
   body?: string
 ): Promise<Response> {
   try {
     const data = await apiServerFetch(path, { method, body });
-    if (method !== "PATCH") return new Response(null, { status: 204 });
-    return Response.json(data);
+    if (method !== "PATCH") return new NextResponse(null, { status: 204 });
+    return NextResponse.json(data);
   } catch (err) {
     if (err instanceof ApiServerError) {
-      return Response.json(err.data ?? { detail: err.message }, { status: err.status });
+      return NextResponse.json(err.data ?? { detail: err.message }, { status: err.status });
     }
-    return Response.json({ detail: "خطأ غير متوقع" }, { status: 500 });
+    return NextResponse.json({ detail: "خطأ غير متوقع" }, { status: 500 });
   }
 }
+
+/** The numbers on the staff menu's badges: GET /employee/alerts/. */
+export interface EmployeeAlerts {
+  new_matches: number;
+  new_owner_matches: number;
+  new_broker_matches: number;
+  new_requests: number;
+  new_properties: number;
+  new_owner_properties: number;
+  new_broker_properties: number;
+  new_inquiries: number;
+  new_customers: number;
+  failed_syncs: number;
+  // Work to do, each the count of a list that can be opened: requests of customers who can
+  // be reached and were sent nothing yet (by the kind of listing that fits them, and those
+  // assigned to whoever is asking), and inquiries nobody answered. Absent from an older API.
+  waiting_requests?: number;
+  waiting_owner_requests?: number;
+  waiting_broker_requests?: number;
+  my_waiting_requests?: number;
+  waiting_inquiries?: number;
+}
+
+const NO_ALERTS: EmployeeAlerts = {
+  new_matches: 0,
+  new_owner_matches: 0,
+  new_broker_matches: 0,
+  new_requests: 0,
+  new_properties: 0,
+  new_owner_properties: 0,
+  new_broker_properties: 0,
+  new_inquiries: 0,
+  new_customers: 0,
+  failed_syncs: 0,
+};
+
+/**
+ * The badges are a convenience, so a failure here must not take a page down: it reads as
+ * nothing new. Asked once per request, however many parts of the page show the numbers.
+ */
+export const getEmployeeAlerts = cache(async (): Promise<EmployeeAlerts> => {
+  try {
+    return await apiServerFetch<EmployeeAlerts>("/employee/alerts/");
+  } catch {
+    return NO_ALERTS;
+  }
+});
+
+/** Whether the platform's own WhatsApp window is linked to the agency's number, as it was
+ * last seen: GET /employee/whatsapp/status/. `linked` is null when nothing was sent since the
+ * platform started, so nobody has looked. */
+export interface WhatsappLinkStatus {
+  linked: boolean | null;
+  detail: string;
+}
+
+/** Read once per page that has send buttons. A note beside the buttons, so a failure to read
+ * it says "unknown" instead of taking the page down. */
+export const getWhatsappStatus = cache(async (): Promise<WhatsappLinkStatus> => {
+  try {
+    const data = await apiServerFetch<Partial<WhatsappLinkStatus> | undefined>("/employee/whatsapp/status/");
+    return { linked: typeof data?.linked === "boolean" ? data.linked : null, detail: data?.detail ?? "" };
+  } catch {
+    return { linked: null, detail: "" };
+  }
+});
 
 // Account pages need the same handling as employee pages; Django scopes the data to the user.
 export const accountFetch = employeeFetch;

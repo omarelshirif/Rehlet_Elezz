@@ -2,12 +2,50 @@
 comes with. Other names are kept beside the customer, and a customer whose number turns out
 to be another customer's is folded into that one."""
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from listings.models import Customer, CustomerName, Inquiry, Property, PropertyRequest
+from listings.models import REQUEST_TYPE_BY_PURPOSE, Customer, CustomerName, Inquiry, Property, PropertyRequest
 
 # What gets saved when the source gave no name; any real name replaces these.
 PLACEHOLDER_NAMES = {"", "عميل", "عميل غير معروف", "عميل واتساب"}
+# What the source says a customer signed up as outranks the kind written when their first row
+# was saved: every customer who came with a request was written "buyer", owners and brokers too.
+TYPE_OF_IDENTITY = {Customer.OWNER: "owner", Customer.BROKER: "agent"}
+
+
+def shown_type(customer):
+    """The customer's kind as the pages show it, never one that contradicts their identity."""
+    return TYPE_OF_IDENTITY.get(customer.identity, customer.customer_type)
+
+
+# What a customer who comes asking for a property is, by what they ask to do.
+TYPE_OF_REQUEST = {"شراء": "buyer", "إيجار": "tenant"}
+
+
+def seeker_kind(purpose):
+    """The fields to give a customer who is new with a request: someone asking to rent is a
+    tenant, where everyone used to be written a buyer. Empty when the request doesn't say
+    which, so the customer keeps the model's own default. Only for a new customer: one
+    already on file keeps the kind they have."""
+    kind = TYPE_OF_REQUEST.get(REQUEST_TYPE_BY_PURPOSE.get(str(purpose or "").strip()))
+    return {"customer_type": kind} if kind else {}
+
+
+def reachable_q(prefix=""):
+    """A condition: the customer has a number to be reached on, their own or the one on file
+    under the other account that is the same person (Customer.reachable_phone)."""
+    def has_number(field):
+        return Q(**{f"{field}__isnull": False}) & ~Q(**{field: ""})
+
+    return has_number(f"{prefix}phone") | has_number(f"{prefix}same_as__phone")
+
+
+def unreachable_q(prefix=""):
+    """The opposite: nobody has a number for the customer, theirs or the other account's, so
+    a source is worth asking for one. A customer already reached through the other account
+    is not asked about again."""
+    return ~reachable_q(prefix)
 
 
 def note_name(customer, name, source):
@@ -44,6 +82,7 @@ def merge_customers(keep, other):
     Inquiry.objects.filter(customer=other).update(customer=keep)
     Property.objects.filter(owner=other).update(owner=keep)
     Property.objects.filter(final_customer=other).update(final_customer=keep)
+    Customer.objects.filter(same_as=other).exclude(pk=keep.pk).update(same_as=keep)
     carried = [(row.name, row.source, row.first_seen_at, row.last_seen_at) for row in other.names.all()]
     other_name, other_created = other.name, other.created_at
     filled = {
@@ -80,8 +119,10 @@ def claim_phone(customer, phone, pulled=False):
     """Gives the customer this number and returns whoever holds it afterwards.
 
     When another customer already has the number they are the same person, so `customer` is
-    folded into that one. None when both come from the source under different ids: the next
-    sync would bring the folded one back, so they're left apart.
+    folded into that one. None when both come from a source under different ids: the next
+    sync would bring the folded one back, so they're left apart. The number isn't lost then:
+    `customer` is marked as the same person as its holder and is reached on the holder's
+    number (Customer.reachable_phone).
     """
     holder = Customer.objects.filter(phone=phone).exclude(pk=customer.pk).first()
     if holder is None:
@@ -93,6 +134,13 @@ def claim_phone(customer, phone, pulled=False):
         customer.save(update_fields=fields)
         return customer
     if holder.external_id and customer.external_id and holder.external_id != customer.external_id:
+        customer.same_as = holder
+        fields = ["same_as"]
+        if pulled:
+            # The source did hand a number over for this account, and its daily limit counts that.
+            customer.phone_pulled_at = timezone.now()
+            fields.append("phone_pulled_at")
+        customer.save(update_fields=fields)
         return None
     if pulled:
         holder.phone_pulled_at = timezone.now()

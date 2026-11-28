@@ -42,7 +42,11 @@ def district_spellings():
         spellings = {}
         names = Property.objects.exclude(district__isnull=True).exclude(district="").order_by()
         for name in names.values_list("district", flat=True).distinct():
-            spellings.setdefault(district_key(name), []).append(name)
+            key = district_key(name)
+            # What is no district's name has no key, and must not pass for another spelling
+            # of everything else that has none.
+            if key:
+                spellings.setdefault(key, []).append(name)
         return spellings
 
     return cache.get_or_set("district-spellings", build, SPELLINGS_CACHE_SECONDS)

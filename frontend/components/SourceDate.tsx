@@ -6,7 +6,7 @@ const DATE_FORMAT = new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
   timeZone: "Asia/Riyadh",
 });
 
-const NOT_FROM_SOURCE = "تاريخ المصدر لم يصل بعد، وده يوم إضافته للمنصة";
+const NOT_FROM_SOURCE = "تاريخ المصدر لم يصل بعد، وهذا يوم إضافته للمنصة";
 
 export function formatDate(value: string): string {
   return DATE_FORMAT.format(new Date(value));

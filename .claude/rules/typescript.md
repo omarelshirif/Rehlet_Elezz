@@ -6,19 +6,16 @@ paths:
 
 # TypeScript Standards (Rehlet Elezz frontend)
 
-Applies to `frontend/` once it's scaffolded. TODO: confirm the actual `tsconfig.json` matches this once the frontend workstream lands.
+Applies to `frontend/` (TypeScript 5).
 
 ## Strict Mode Required
 
-All projects must use strict TypeScript configuration:
+`frontend/tsconfig.json` has `"strict": true`, and `npx tsc --noEmit` must pass. It does not set `noUncheckedIndexedAccess`, `noImplicitReturns` or `noFallthroughCasesInSwitch`: code is not reviewed against those until someone decides to turn them on and fixes what they report.
 
 ```json
 {
   "compilerOptions": {
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true
+    "strict": true
   }
 }
 ```

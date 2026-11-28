@@ -14,7 +14,9 @@ UNDER_REVIEW = "error.user.underReview"
 
 
 def pulled_today():
-    """The customers whose number DealApp handed over in the last 24 hours."""
+    """The customers DealApp was asked about in the last 24 hours. DealApp records every ask
+    against the account's daily allowance whether or not a number came back, so these are the
+    asks, and some of them have no number (see phone_pulls.record_ask)."""
     from listings.models import Customer  # the models import this module
 
     # Haraj's numbers are counted against Haraj's own limit (see haraj_phones).
@@ -53,10 +55,16 @@ def normalize_phone(raw):
 
     if digits.startswith("00"):
         digits = digits[2:]
-    elif re.fullmatch(r"05\d{8}", digits):
+    elif re.fullmatch(r"0[1-9]\d{8}", digits):
+        # A number as it is dialled inside the country, a mobile (05…) or a landline (011…).
         digits = SAUDI_COUNTRY_CODE + digits[1:]
     elif re.fullmatch(r"5\d{8}", digits):
         digits = SAUDI_COUNTRY_CODE + digits
+    elif digits.startswith("0"):
+        # Another country's number without its code: there is no telling which country.
+        return None
+    # "+966 050 123 4567": the zero of the local form, kept after the country code.
+    digits = re.sub(rf"^{SAUDI_COUNTRY_CODE}0(?=\d{{9}}$)", SAUDI_COUNTRY_CODE, digits)
 
     phone = f"+{digits}"
     return phone if VALID_PHONE.fullmatch(phone) else None

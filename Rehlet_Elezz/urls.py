@@ -1,14 +1,22 @@
-from django.contrib import admin
-from django.urls import include, path
-from django.conf import settings
-from django.conf.urls.static import static
+import re
 
-# urlpatterns = [
-#     path('admin/', admin.site.urls),
-#     path('properties/', include('listings.urls')),
-# ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+from django.conf import settings
+from django.contrib import admin
+from django.urls import include, path, re_path
+from django.views.static import serve
+
+
+def media(request, path):
+    return serve(request, path, document_root=settings.MEDIA_ROOT)
+
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('listings.api.urls')),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+]
+
+# Photos and videos kept on this PC's disk have nothing else to serve them, so Django does,
+# whatever DEBUG is: static() serves them only while it is on, and turning it off would
+# take every photo off the site. With a storage bucket the files aren't here to serve.
+if settings.STORAGES['default']['BACKEND'] == 'django.core.files.storage.FileSystemStorage':
+    urlpatterns.append(re_path(rf"^{re.escape(settings.MEDIA_URL.lstrip('/'))}(?P<path>.*)$", media))

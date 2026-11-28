@@ -6,26 +6,18 @@ paths:
 
 # Security Standards (Rehlet Elezz frontend)
 
-Applies to `frontend/` once it's scaffolded. The backend equivalent (permission gaps, `IsStaff`) is covered in `.claude/agents/code-reviewer.md`.
+Applies to `frontend/`. The backend equivalent (permission gaps, `IsStaff`) is covered in `.claude/agents/code-reviewer.md`.
+
+What is and isn't installed: there is no `zod`, no `dompurify`, no `middleware.ts`/`proxy.ts` and no session library. The examples below are written for what the code has.
 
 ## Input Validation
 
-### Always Validate User Input
+### Validate User Input
+Django's serializers are the one place that decides whether data is valid; the frontend has no validation library. A Route Handler checks by hand only what it uses itself (the body is an object, a path id is a number) and forwards the rest, and the form shows Django's own error for each field.
 ```ts
-import { z } from 'zod'
-
-// Define strict schemas mirroring what Django's serializers will accept
-const propertyRequestSchema = z.object({
-  city: z.string().min(1).max(100),
-  district: z.string().min(1).max(100),
-  purpose: z.enum(['شراء', 'إيجار']),
-  property_type: z.string().min(1).max(100),
-})
-
-// Validate before forwarding to a Django-proxying Route Handler
-const result = propertyRequestSchema.safeParse(input)
-if (!result.success) {
-  throw new ValidationError(result.error)
+const id = Number(params.id)
+if (!Number.isInteger(id) || id <= 0) {
+  return NextResponse.json({ detail: 'المعرّف غير صالح' }, { status: 400 })
 }
 ```
 
@@ -37,35 +29,16 @@ if (!result.success) {
 // DANGEROUS - avoid unless absolutely necessary
 <div dangerouslySetInnerHTML={{ __html: sanitizedHtml }} />
 
-// If you must use dangerouslySetInnerHTML
-import DOMPurify from 'dompurify'
-const sanitized = DOMPurify.sanitize(userHtml)
+// Nothing in the project uses dangerouslySetInnerHTML, and no sanitizer is installed:
+// adding one is a new dependency to agree on first, not a quiet import.
 ```
 
 ## Authentication & Authorization — this project's actual contract
 
-This project does **not** use NextAuth or any session library. Auth is: Django issues a JWT pair (`djangorestframework-simplejwt`) at `/api/token/`, a Next.js Route Handler receives it and stores it in an **httpOnly cookie**, and every subsequent authenticated call goes through a Route Handler that reads the cookie and forwards `Authorization: Bearer <token>` to Django. **Never store the JWT in `localStorage`/`sessionStorage`, never return it in a JSON body to client code, never read it in a Client Component.**
+This project does **not** use NextAuth or any session library. Auth is: Django issues a JWT pair (`djangorestframework-simplejwt`), a Next.js Route Handler receives it and stores it in two **httpOnly cookies** named `access` and `refresh` (`frontend/lib/auth-cookies.ts`), and every subsequent authenticated call goes through a Route Handler or a Server Component that reads the cookie and forwards `Authorization: Bearer <token>` to Django (`frontend/lib/api-server.ts`). **Never store the JWT in `localStorage`/`sessionStorage`, never return it in a JSON body to client code, never read it in a Client Component.**
 
 ### Protect Routes
-```ts
-// Next.js middleware
-import { NextResponse } from 'next/server'
-import type { NextRequest } from 'next/server'
-
-export function middleware(request: NextRequest) {
-  const token = request.cookies.get('access_token')
-
-  if (!token && request.nextUrl.pathname.startsWith('/dashboard')) {
-    return NextResponse.redirect(new URL('/login', request.url))
-  }
-
-  return NextResponse.next()
-}
-
-export const config = {
-  matcher: '/dashboard/:path*',
-}
-```
+There is no middleware. A page under `app/employee` or `app/(public)/account` asks Django for its data on the server through `lib/api-server.ts`, and a 401 or 403 from Django is what sends the visitor to the sign-in page. A new protected page does the same; it does not decide by itself who is signed in.
 
 ### Check Permissions
 
@@ -73,7 +46,7 @@ Staff-only checks are ultimately Django's job (`IsStaff` in `listings/api/permis
 
 ```ts
 export async function fetchEmployeeData(token: string) {
-  const res = await fetch(`${process.env.DJANGO_API_URL}/api/employee/dashboard/`, {
+  const res = await fetch(`${process.env.API_BASE_URL}/api/employee/dashboard/`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   if (res.status === 403) {
@@ -88,19 +61,11 @@ export async function fetchEmployeeData(token: string) {
 ### Environment Variables
 ```ts
 // Good - server-side only
-const djangoApiUrl = process.env.DJANGO_API_URL // Not exposed to client
+const apiBase = process.env.API_BASE_URL // Not exposed to client
 
-// Bad - exposed to client
-const djangoApiUrl = process.env.NEXT_PUBLIC_DJANGO_API_URL // Visible in browser bundle
-
-// Validate env vars at startup
-import { z } from 'zod'
-
-const envSchema = z.object({
-  DJANGO_API_URL: z.string().url(),
-})
-
-export const env = envSchema.parse(process.env)
+// Visible in the browser bundle: only ever an address, never a key or a token.
+// NEXT_PUBLIC_API_BASE_URL exists for the two public forms that call Django from the browser.
+const publicApiBase = process.env.NEXT_PUBLIC_API_BASE_URL
 ```
 
 ### Never Commit Secrets
@@ -131,10 +96,10 @@ If public endpoints (property search, inquiry submission) need rate limiting, pr
 
 ## Security Checklist
 
-- [ ] Input validation on all user data (Zod)
+- [ ] Input is validated by Django, and its field errors reach the form
 - [ ] Output encoding/sanitization
 - [ ] Auth cookie is httpOnly, secure, sameSite
 - [ ] Staff-only data trusts Django's `IsStaff` decision, not client-side role checks alone
-- [ ] `NEXT_PUBLIC_*` never used for anything secret (API base URL server-only unless deliberately public)
+- [ ] `NEXT_PUBLIC_*` never used for anything secret (only the API's address, for the public forms)
 - [ ] No JWT ever appears in a response body, log line, or client-side storage
 - [ ] Security headers configured

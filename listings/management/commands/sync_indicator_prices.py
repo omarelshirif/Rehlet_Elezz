@@ -6,7 +6,13 @@ full within the last FRESH_FOR is left alone: the hourly cycle calls this every 
 does its work about once a month. `--force` pulls regardless.
 
 A refusal (401, 403, 429, or the site's firewall page) ends the run at once; nothing is
-retried against it.
+retried against it, and the city is then left alone for REFUSED_WAIT. A pull that the site
+didn't answer in full is tried again after NO_ANSWER_WAIT, not with the next hourly cycle.
+The moment before which a city isn't asked again is kept in its progress row's `checkpoint`,
+which this task has no other use for.
+
+Stored figures are only ever replaced by figures: a page that comes back with nothing
+readable (its shape changed, say) leaves what is stored in place and fails the run.
 """
 import random
 import time
@@ -37,12 +43,23 @@ REFUSALS = {401, 403, 429}
 TRIES = 3
 # This many pages in a row without an answer and the site is down: stop.
 FAILURES_BEFORE_STOP = 3
+# How long a city is left alone after the site refused, and after it didn't answer in full.
+REFUSED_WAIT = timedelta(days=3)
+NO_ANSWER_WAIT = timedelta(days=1)
 # The hourly syncs write to the same database; a save that finds it busy waits and tries again.
 LOCKED_TRIES = 6
 
 
 class Refused(Exception):
     """The site said no or asked us to slow down."""
+
+
+class NoAnswer(Refused):
+    """The site stopped answering part-way."""
+
+
+class Unreadable(Exception):
+    """The pages came and held no figures the reader knows: their shape changed."""
 
 
 class Command(BaseCommand):
@@ -65,25 +82,42 @@ class Command(BaseCommand):
                 if not options["force"] and last and timezone.now() - last < FRESH_FOR:
                     notes.append(f"{city.name}: محدّثة منذ {last:%Y-%m-%d}")
                     continue
+                wait_until = progress.checkpoint
+                if not options["force"] and wait_until and timezone.now() < wait_until:
+                    notes.append(f"{city.name}: المحاولة التالية بعد {timezone.localtime(wait_until):%Y-%m-%d %H:%M}")
+                    continue
                 pulled = True
                 try:
                     notes.append(f"{city.name}: {self._pull(client, city, progress)}")
                 except Refused as refusal:
+                    self._put_off(progress, NO_ANSWER_WAIT if isinstance(refusal, NoAnswer) else REFUSED_WAIT)
                     stopped = str(refusal)
                     break
+                except Unreadable as problem:
+                    self._put_off(progress, NO_ANSWER_WAIT)
+                    stopped = f"{city.name}: {problem}"
+                    break
                 except httpx.HTTPError as error:
-                    # The city's first page never came; the next cycle asks again.
+                    # The city's first page never came.
+                    self._put_off(progress, NO_ANSWER_WAIT)
                     stopped = f"منصة المؤشرات العقارية لا تجيب ({type(error).__name__})"
                     break
         if pulled:
             market_prices.forget()
-        summary = " | ".join(notes)
+        summary = "، ".join(notes)
         if stopped:
             raise CommandError(f"{stopped} | {summary}" if summary else stopped)
         if pulled:
-            self.stdout.write(self.style.SUCCESS(f"🎉 اكتمل سحب أسعار الأحياء من المؤشرات العقارية: {summary}"))
+            self.stdout.write(self.style.SUCCESS(f"اكتمل سحب أسعار الأحياء من المؤشرات العقارية: {summary}"))
         else:
-            self.stdout.write(f"ℹ️ أسعار الأحياء من المؤشرات العقارية {summary}")
+            self.stdout.write(f"أسعار الأحياء من المؤشرات العقارية لا تحتاج سحبًا الآن: {summary}")
+
+    @staticmethod
+    def _put_off(progress, wait):
+        """Leave the city alone for a while: asking again every hour is what the site's
+        slow pages and its refusals least need."""
+        progress.checkpoint = timezone.now() + wait
+        progress.save(update_fields=["checkpoint"])
 
     def _pull(self, client, city, progress):
         """Pull one city in full and say what was kept."""
@@ -96,7 +130,7 @@ class Command(BaseCommand):
         # The city's own figures come in the pages read anyway: nothing more is asked for them.
         indicators = {(point["key"], point["period"]): point for point in city_indicators(data, city.name)}
         batches = [names[at:at + BATCH] for at in range(0, len(names), BATCH)]
-        kept = failed = failures_in_a_row = 0
+        kept = failed = unread = failures_in_a_row = 0
         districts = set()
         for unit_type in UNIT_TYPES:
             for batch in batches:
@@ -107,7 +141,7 @@ class Command(BaseCommand):
                     failed += 1
                     failures_in_a_row += 1
                     if failures_in_a_row >= FAILURES_BEFORE_STOP:
-                        raise Refused(f"منصة المؤشرات العقارية لا تجيب ({type(error).__name__})") from error
+                        raise NoAnswer(f"منصة المؤشرات العقارية لا تجيب ({type(error).__name__})") from error
                     continue
                 failures_in_a_row = 0
                 asked = set(batch)
@@ -119,21 +153,38 @@ class Command(BaseCommand):
                 for point in city_indicators(data, city.name):
                     if point["key"] == f"sale_metre:{unit_type}":
                         indicators[(point["key"], point["period"])] = point
-                self._save(city.name, unit_type, batch, rows, started)
+                if not self._save(city.name, unit_type, batch, rows, started):
+                    unread += 1
+                    continue
                 kept += len(rows)
                 districts.update(row["district"] for row in rows)
         self._save_indicators(city.name, list(indicators.values()), started)
+        if unread or not kept:
+            # The pages answered and the figures weren't in them. Nothing stored was removed.
+            raise Unreadable(
+                f"{unread or len(batches) * len(UNIT_TYPES)} صفحة رجعت بلا أرقام مقروءة (ربما تغيّر شكل صفحة المنصة)، "
+                "وبقيت الأرقام المخزَّنة كما هي"
+            )
         if failed:
-            # Left unfinished on purpose: the next cycle pulls the city again.
+            # Left unfinished on purpose: the city is pulled again after NO_ANSWER_WAIT.
+            self._put_off(progress, NO_ANSWER_WAIT)
             return f"أحياء: {len(districts)} | أرقام ربعية: {kept} | صفحات بلا إجابة: {failed}"
         # A district the platform no longer lists keeps nothing from an older pull.
         DistrictQuarterPrice.objects.filter(city=city.name, fetched_at__lt=started).delete()
         progress.last_full_scan_at = timezone.now()
-        progress.save(update_fields=["last_full_scan_at"])
+        progress.checkpoint = None
+        progress.save(update_fields=["last_full_scan_at", "checkpoint"])
         return f"أحياء: {len(districts)} من {len(names)} | أرقام ربعية: {kept} | مؤشرات المدينة: {len(indicators)}"
 
     def _save(self, city, unit_type, batch, rows, fetched_at):
-        """Replace what is kept for these districts and this kind of unit with the new rows."""
+        """Replace what is kept for these districts and this kind of unit with the new rows.
+        False, with nothing touched, when the page brought far fewer figures than are stored
+        for them: figures don't vanish from one pull to the next, so the page wasn't read right."""
+        stored = DistrictQuarterPrice.objects.filter(city=city, unit_type=unit_type, district__in=batch).count()
+        if len(rows) * 2 < stored:
+            return False
+        if not rows:
+            return True
         new = [
             DistrictQuarterPrice(
                 city=city, district=row["district"][:100], unit_type=unit_type, year=row["year"],
@@ -147,7 +198,7 @@ class Command(BaseCommand):
                 with transaction.atomic():
                     DistrictQuarterPrice.objects.filter(city=city, unit_type=unit_type, district__in=batch).delete()
                     DistrictQuarterPrice.objects.bulk_create(new)
-                return
+                return True
             except OperationalError:
                 if attempt == LOCKED_TRIES - 1:
                     raise

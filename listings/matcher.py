@@ -1,3 +1,4 @@
+import functools
 import re
 from collections import defaultdict
 from datetime import timedelta
@@ -17,8 +18,14 @@ PURPOSE_GROUPS = {
 # which should match any property in their category. All text here is normalized.
 TYPE_CATEGORIES = [
     (("ارض", "اراضي"), "اراضي"),
-    (("فيلا", "فله", "فلل", "قصر", "قصور"), "فلل وقصور"),
-    (("شقه", "شقق", "غرفه", "غرف", "ستوديو", "استوديو", "بنتهاوس", "دوبلكس"), "شقق وغرف"),
+    # A house is the one home here that stands by itself, whatever it is called.
+    (("فيلا", "فله", "فلل", "قصر", "قصور", "بيت", "بيوت", "تاون", "تاونهاوس"), "فلل وقصور"),
+    # A roof flat and an annex are let the way a flat is.
+    (
+        ("شقه", "شقق", "غرفه", "غرف", "ستوديو", "استوديو", "استديو", "بنتهاوس", "دوبلكس", "دبلكس",
+         "روف", "رووف", "ملحق"),
+        "شقق وغرف",
+    ),
     (("دور", "ادوار"), "دور"),
     (("عماره", "عمائر", "برج", "ابراج"), "عمائر وابراج"),
     (("محل", "محلات", "معرض", "معارض"), "محلات ومعارض"),
@@ -28,6 +35,10 @@ TYPE_CATEGORIES = [
     (("مستودع", "مستودعات", "مصنع", "مصانع", "ورشه", "صناعيه", "لوجستيه"), "صناعيه ولوجستيه"),
 ]
 BROAD_LABELS = {label for _, label in TYPE_CATEGORIES}
+# One word for a kind written several ways, in the matcher's letters. What a type starts with
+# is settled when a row is saved (models.PROPERTY_TYPE_SPELLINGS); this is for the words after
+# it and for the spellings that list doesn't know.
+TYPE_WORD_SPELLINGS = {"دبلكس": "دوبلكس", "استديو": "استوديو", "ستوديو": "استوديو", "رووف": "روف"}
 
 # Editing any of these changes what a row matches or how well.
 MATCH_FIELDS = {
@@ -43,6 +54,23 @@ PROPERTY_ROW_FIELDS = BASE_ROW_FIELDS + (
 REQUEST_ROW_FIELDS = BASE_ROW_FIELDS + (
     "min_price", "max_price", "area", "min_rooms", "min_bathrooms", "min_livings", "prefers_new",
 )
+
+# The word a district's name comes after in a listing ("حي الياسمين", "شارع حائل حي ظهرة لبن").
+# "ضاحية" is no such word: ضاحية نمار and نمار are two districts.
+DISTRICT_WORD = "حي"
+# The side of a district, the way some listings write it: the way the Authority does.
+SIDE_SPELLINGS = {
+    "الغربيه": "الغربي", "الشرقيه": "الشرقي", "الشماليه": "الشمالي", "الجنوبيه": "الجنوبي", "الوسطي": "الاوسط",
+}
+# A whole name the way some listings write it: the way the Authority does.
+OTHER_SPELLINGS = {"المغرزات": "مغرزات", "غبيره": "غبيرا", "مطار الملك خالد": "مطار الملك خالد الدولي"}
+# Longer than this, or on more than one line, and a listing's "district" is a piece of its
+# advert's text, not a name.
+LONGEST_NAME = 50
+# What a request says where its districts go when any district will do, or to name a side of
+# the city: no listing carries such a name, so nothing can match it.
+ANY_DISTRICT_WORDS = {"كل", "جميع", "كافه", "اي", "الكل", "الجميع"}
+CITY_SIDE_WORDS = {"شمال", "جنوب", "شرق", "غرب", "وسط"}
 
 # A listing can be saved before its district is known (Aqar fills it in a second
 # step), so give it this long before treating the missing district as final.
@@ -66,6 +94,22 @@ RECENCY_STEPS = ((14, 1.0), (30, 0.8), (60, 0.5), (120, 0.25))
 NEW_PROPERTY_STEPS = ((1, 1.0), (3, 0.7), (5, 0.4), (10, 0.2))
 # A purchase budget below this is a price per square metre: nothing in Riyadh sells for less.
 PER_METRE_CEILING = 20000
+# How a land listing's type starts, in the matcher's letters.
+LAND_WORDS = ("ارض", "اراضي")
+# And a room's. A room listed with more square metres than this carries its building's area
+# (the source's form asks for one area and advertisers give the plot's), so it has none of
+# its own to set beside what a customer asked for.
+ROOM_WORDS = ("غرفه", "غرف")
+LARGEST_ROOM = 100
+# Past this a difference is said in words: "2712% larger" reads as a fault in the platform.
+FAR_OFF = 1.0
+# What a price's number is counted in when the text says so ("1.5 مليون", "850 ألف").
+PRICE_UNITS = {"مليون": 1_000_000, "ملايين": 1_000_000, "الف": 1_000, "الاف": 1_000}
+# Words beside a price that change nothing about it.
+CURRENCY_WORDS = {"ريال", "ريالا", "ريالات", "ر.س", "ر.س.", "رس", "سعودي", "sar", "sr", "﷼"}
+PRICE_PARTS = re.compile(r"[0-9]+(?:\.[0-9]+)?|[^\s0-9]+")
+# An area's unit after its number ("م2", "م²", "متر مربع"): its 2 is not a second area.
+AREA_UNIT = re.compile(r"متر\s*مربع|(?<![^\W\d])(?:م|متر|m)\s*[2²](?![0-9])", re.IGNORECASE)
 # A rent budget below this is a slip or a figure in thousands; it can't be compared.
 LOWEST_RENT_BUDGET = 500
 # Rents are compared per year. Requests never say what period their budget covers,
@@ -82,9 +126,17 @@ MIN_VISIBLE_SCORE = 60
 # match is shown, newest first, but under the ones that were measured and fit: scored 100,
 # every new listing in the district topped the list for the requests that say least.
 UNCOMPARED_CEILING = 75
-# The most a listing with no price can score for a customer who named a budget: the rest
-# may fit, but the part the customer weighs most is unknown.
-UNPRICED_CEILING = 85
+# For a customer who named a budget, the price is what is weighed first: a listing inside the
+# budget comes before every one outside it, and one outside it before every one whose price
+# can't be set beside the budget at all (no price, a nightly rate, a price by the metre with
+# no area). Area, rooms and the rest together outweighed the price, so a third of the first
+# five matches of such requests were over budget or unpriced. A match's score, once it is
+# high enough to show, is placed inside the band its price earns: the bands never overlap,
+# and the place within one still tells the rest, so a listing inside the budget with the
+# wrong rooms doesn't read 100.
+INSIDE_BUDGET_BAND = (80, 100)
+OUTSIDE_BUDGET_BAND = (70, 79)
+UNKNOWN_PRICE_BAND = (60, 69)
 
 
 # How a land listing's type starts, however the source spells it ("أرض سكنية", "اراضي").
@@ -111,6 +163,12 @@ def worth_showing_q(prefix=""):
     return shown
 
 
+def shown_to_visitors_q(prefix=""):
+    """A listing the site shows visitors: still up, worth showing, and each advert once however
+    many sources it was pulled from. The one rule for it, whoever lists or counts them."""
+    return Q(worth_showing_q(prefix), **{f"{prefix}is_active": True, f"{prefix}duplicate_of__isnull": True})
+
+
 def visible_match_q(prefix=""):
     """Matches worth an employee's time. Weak ones, ones whose listing ended and ones
     whose listing has neither photos to show nor a video are hidden, never deleted,
@@ -118,14 +176,9 @@ def visible_match_q(prefix=""):
     there is little to photograph, and most land is listed that way."""
     return (
         Q(
-            worth_showing_q(f"{prefix}property__"),
-            **{
-                f"{prefix}match_score__gte": MIN_VISIBLE_SCORE,
-                f"{prefix}property__is_active": True,
-                f"{prefix}request__is_active": True,
-                # The same advert from another source is already in the list once.
-                f"{prefix}property__duplicate_of__isnull": True,
-            },
+            # Still up, with something to show; the same advert from another source is in the list once.
+            shown_to_visitors_q(f"{prefix}property__"),
+            **{f"{prefix}match_score__gte": MIN_VISIBLE_SCORE, f"{prefix}request__is_active": True},
         )
         | Q(**{f"{prefix}is_handled": True})
         | Q(**{f"{prefix}is_sent_to_customer": True})
@@ -136,7 +189,7 @@ def canonical_property_type(value):
     # Local import: models imports nothing from here, but this module loads first in signals.
     from .models import canonical_property_type as canonical
 
-    return norm_text(canonical(value))
+    return " ".join(TYPE_WORD_SPELLINGS.get(word, word) for word in norm_text(canonical(value)).split())
 
 
 def norm_text(value):
@@ -174,24 +227,82 @@ def types_match(first, second):
     return False
 
 
+def district_name(value):
+    """The district's own name out of what a listing gives as its district: without the street
+    before it ("شارع حائل حي ظهرة لبن"), the word "حي" and a source's number after it
+    ("الخير صلبوخ حريملاء 6973784"). "" when the value is no name at all."""
+    text = str(value or "").strip()
+    if not text or len(text) > LONGEST_NAME or "\n" in text or text[0].isdigit():
+        return ""
+    words = text.split()
+    spelled = [norm_text(word) for word in words]
+    # What comes after the last "حي" that has a name after it.
+    marks = [at for at, word in enumerate(spelled[:-1]) if word == DISTRICT_WORD]
+    if marks:
+        words = words[marks[-1] + 1:]
+    while len(words) > 1 and words[-1].isdigit():
+        words = words[:-1]
+    return " ".join(words)
+
+
+@functools.lru_cache(maxsize=8192)
 def district_key(value):
-    text = norm_text(value)
-    if text.startswith("حي "):
-        text = text[3:].strip()
-    return text
+    """What one district is looked up by wherever it is written: by the matcher, by the
+    filters and by the market figures (market_prices and districts both read it from here).
+    The name alone (see district_name), in the matcher's letters, with the spellings listings,
+    requests and the Authority differ on brought to one. Remembered: a pass asks for the same
+    few hundred names tens of thousands of times."""
+    words = norm_text(district_name(value)).split()
+    if not words:
+        return ""
+    words[-1] = SIDE_SPELLINGS.get(words[-1], words[-1])
+    key = " ".join(words)
+    # الصفا / الصفاء, الشفا / الشفاء: one district either way.
+    if len(key) > 3 and key.endswith("ء"):
+        key = key[:-1]
+    return OTHER_SPELLINGS.get(key, key)
+
+
+def request_district_names(value):
+    """The districts a request names, as written. Sources join them with " - ", so a hyphen
+    only separates names here."""
+    return [name for name in (part.strip() for part in re.split(r"[-،,]", value or "")) if name]
 
 
 def request_district_keys(value):
-    # Sources join requested districts with " - ", so hyphens only separate names here.
-    parts = re.split(r"[-،,]", value or "")
-    return {key for key in (district_key(part) for part in parts) if key}
+    return {key for key in map(district_key, request_district_names(value)) if key}
+
+
+def _ascii_digits(value):
+    # isdecimal, not isdigit: "م²" has a superscript that isdigit accepts and int() can't read.
+    return "".join(str(int(c)) if c.isdecimal() else c for c in str(value or ""))
 
 
 def _numbers_in(value):
     """Numbers in free text like "1,500,000" or "100 - 200 م²", in any digit script."""
-    # isdecimal, not isdigit: "م²" has a superscript that isdigit accepts and int() can't read.
-    text = "".join(str(int(c)) if c.isdecimal() else c for c in str(value or ""))
-    return [float(n) for n in re.findall(r"[0-9]+(?:\.[0-9]+)?", text.replace(",", ""))]
+    return [float(n) for n in re.findall(r"[0-9]+(?:\.[0-9]+)?", _ascii_digits(value).replace(",", ""))]
+
+
+@functools.lru_cache(maxsize=8192)
+def read_price(value):
+    """The amount in SAR a price written as text states, or None when it states none:
+    "1,300,000", "1,300,000 ريال" and "1.5 مليون" do; "0" (how sources store an unpriced
+    listing), "سعر السوق" and "12.5" don't. The one reader of a listing's price: text that
+    says anything more than one amount is not guessed at, because the first number in it was
+    read as the price and "1.5 مليون" matched every budget as 1.5 riyals."""
+    text = _ascii_digits(norm_text(value)).lower()
+    for separator in (",", "،", "٬"):
+        text = text.replace(separator, "")
+    parts = [part for part in PRICE_PARTS.findall(text.replace("٫", ".")) if part not in CURRENCY_WORDS]
+    if len(parts) not in (1, 2) or not parts[0][0].isdigit():
+        return None
+    amount = float(parts[0])
+    if len(parts) == 2:
+        if parts[1] not in PRICE_UNITS:
+            return None
+        amount = float(round(amount * PRICE_UNITS[parts[1]]))
+    # A fraction of a riyal is no price, and what "12.5" is short for is a guess.
+    return amount if amount >= 1 and amount == int(amount) else None
 
 
 def _yearly_rent(amount):
@@ -203,9 +314,24 @@ def _is_rent(row):
 
 
 def _listed_price(row):
-    numbers = _numbers_in(row["price_display"])
-    # Sources store an unpriced listing as "0".
-    return numbers[0] if numbers and numbers[0] > 0 else None
+    return read_price(row["price_display"])
+
+
+@functools.lru_cache(maxsize=1024)
+def _first_type_word(property_type):
+    return norm_text(property_type).partition(" ")[0]
+
+
+def priced_by_the_metre(price, is_land):
+    """Whether a sale price is for one square metre and not for the whole property: land is
+    often priced that way, and nothing sells whole for less than PER_METRE_CEILING. The one
+    rule for it: the market comparison reads land the same way (market_prices.per_metre)."""
+    return bool(is_land and price and 0 < price < PER_METRE_CEILING)
+
+
+def _sold_by_the_metre(row, price):
+    is_land = _first_type_word(row.get("property_type")) in LAND_WORDS
+    return not _is_rent(row) and priced_by_the_metre(price, is_land)
 
 
 def _rent_period(row):
@@ -225,12 +351,37 @@ def rent_period_of(property_obj):
 
 
 def _property_price(row):
-    """The price to compare against a budget: rents per year, other prices as listed."""
+    """The price to compare against a budget: rents per year, land priced by the metre as the
+    whole plot, other prices as listed."""
     price = _listed_price(row)
     period = _rent_period(row)
     if period == "daily":
         return None  # A nightly rate can't be compared with a monthly or yearly budget.
-    return price * 12 if period == "monthly" else price
+    if period == "monthly":
+        return price * 12
+    if price is not None and _sold_by_the_metre(row, price):
+        # 3,500 a metre on 600 m² is 2,100,000, not a plot inside every budget. Without its
+        # area the price says nothing about what the plot costs.
+        return price * float(row["area"]) if row["area"] else None
+    return price
+
+
+def _price_per_metre(row):
+    """What a listing for sale asks for one square metre, for a budget given by the metre."""
+    price, area = _listed_price(row), row["area"]
+    if price is None:
+        return None
+    if _sold_by_the_metre(row, price):
+        return price
+    return price / float(area) if area else None
+
+
+def _own_area(row):
+    """The listing's area, or None when it gives none of its own (see LARGEST_ROOM)."""
+    area = float(row["area"]) if row["area"] else None
+    if area and area > LARGEST_ROOM and _first_type_word(row.get("property_type")) in ROOM_WORDS:
+        return None
+    return area
 
 
 def _budget_range(row):
@@ -245,7 +396,8 @@ def _budget_range(row):
 
 
 def _area_range(row):
-    numbers = [n for n in _numbers_in(row["area"]) if n > 0]
+    # The unit goes first: "500 م2" was read as the range 2 to 500.
+    numbers = [n for n in _numbers_in(AREA_UNIT.sub(" ", _ascii_digits(row["area"]))) if n > 0]
     if not numbers:
         return (None, None)
     return (numbers[0], numbers[0]) if len(numbers) == 1 else (min(numbers[:2]), max(numbers[:2]))
@@ -270,22 +422,28 @@ def _fit(gap, over_limit, under_limit):
     return max(0.0, 1 - abs(gap) / limit)
 
 
+def _comparable_budget(request_row):
+    """The figure a request's budget turns on, or None when it names none a price can be set
+    beside (see LOWEST_RENT_BUDGET)."""
+    budget = float(request_row["max_price"] or request_row["min_price"] or 0)
+    if not budget or (_is_rent(request_row) and budget < LOWEST_RENT_BUDGET):
+        return None
+    return budget
+
+
 def _price_gap(request_row, property_row):
+    budget = _comparable_budget(request_row)
+    if budget is None:
+        return None
     low, high = request_row["min_price"], request_row["max_price"]
-    budget = float(high or low or 0)
-    if budget and _is_rent(request_row):
-        if budget < LOWEST_RENT_BUDGET:
-            return None
-    elif budget and budget < PER_METRE_CEILING:
-        price, area = _listed_price(property_row), property_row["area"]
-        per_metre = price / float(area) if price and area else None
+    if budget < PER_METRE_CEILING and not _is_rent(request_row):
+        per_metre = _price_per_metre(property_row)
         return _gap(per_metre, float(low) if low and low != high else None, float(high) if high else None)
     return _gap(_property_price(property_row), *_budget_range(request_row))
 
 
 def _gaps(request_row, property_row):
-    area_value = property_row["area"]
-    area_gap = _gap(float(area_value) if area_value else None, *_area_range(request_row))
+    area_gap = _gap(_own_area(property_row), *_area_range(request_row))
     return _price_gap(request_row, property_row), area_gap
 
 
@@ -333,22 +491,36 @@ def match_fits(request_row, property_row):
 def score_match(request_row, property_row, now=None):
     known = {part: fit for part, fit in match_fits(request_row, property_row).items() if fit is not None}
     recency = _recency_fit(property_row, now or timezone.now())
+    highest = 100
     if not known:
         # Nothing to compare: newness orders the listings, and hides none.
-        score = MIN_VISIBLE_SCORE + (UNCOMPARED_CEILING - MIN_VISIBLE_SCORE) * recency
+        highest = UNCOMPARED_CEILING
+        score = MIN_VISIBLE_SCORE + (highest - MIN_VISIBLE_SCORE) * recency
     else:
         wishes = 100 * sum(WEIGHTS[part] * fit for part, fit in known.items()) / sum(WEIGHTS[part] for part in known)
         score = (1 - RECENCY_SHARE) * wishes + RECENCY_SHARE * 100 * recency
         # An old listing that fits what the customer asked for drops down the list, not off it.
         if wishes >= MIN_VISIBLE_SCORE:
             score = max(score, MIN_VISIBLE_SCORE)
-        if "price" not in known and (request_row["min_price"] or request_row["max_price"]):
-            if _listed_price(property_row) is None:
-                score = min(score, UNPRICED_CEILING)
-    price_gap, _ = _gaps(request_row, property_row)
+    price_gap = _price_gap(request_row, property_row)
     if price_gap is not None and price_gap > OVER_BUDGET_LIMIT:
         score = min(score, MIN_VISIBLE_SCORE - 1)
-    return round(score)
+    score = round(score)
+    if score < MIN_VISIBLE_SCORE or _comparable_budget(request_row) is None:
+        # Hidden stays hidden, and a request with no budget is weighed by what it does name.
+        return score
+    return _in_price_band(score, price_gap, highest)
+
+
+def _in_price_band(score, price_gap, highest=100):
+    """A score that shows, moved into the band the listing's price earns (see
+    INSIDE_BUDGET_BAND): as far up the band as it stood between the lowest score shown and
+    the highest it could have had."""
+    if price_gap is None:
+        lowest, top = UNKNOWN_PRICE_BAND
+    else:
+        lowest, top = INSIDE_BUDGET_BAND if price_gap == 0 else OUTSIDE_BUDGET_BAND
+    return round(lowest + (top - lowest) * (score - MIN_VISIBLE_SCORE) / (highest - MIN_VISIBLE_SCORE))
 
 
 def describe_match(request_obj, property_obj):
@@ -361,6 +533,9 @@ def describe_match(request_obj, property_obj):
         percent = round(abs(gap) * 100)
         if percent == 0:
             return inside
+        # Only "above" can pass FAR_OFF: nothing is smaller or cheaper by more than all of it.
+        if gap > FAR_OFF:
+            return f"{above} بكثير"
         return f"{above if gap > 0 else below} {percent}%"
 
     return (
@@ -387,26 +562,63 @@ def _request_keys(row):
     return [(city, group, district) for district in request_district_keys(row["district"])]
 
 
-def _save_scores(scores):
+def _names_no_district(name, city):
+    """Whether what a request gives as a district is one no listing can carry: any district
+    at all ("كل الأحياء"), a side of the city ("شمال الرياض") or the city itself."""
+    words = norm_text(name).split()
+    if not words or words[0] in ANY_DISTRICT_WORDS:
+        return True
+    return all(word in CITY_SIDE_WORDS or word == city for word in words)
+
+
+def unmatchable_reason(request_row):
+    """Why a request can never match any listing, in a few words for the staff, or None when
+    it can. Such a request gets no matches and nothing says so: the conditions every match
+    must meet (see _request_keys) leave it out silently."""
+    city = norm_text(request_row["city"])
+    if not city:
+        return "المدينة غير محددة"
+    purpose = " ".join(str(request_row["purpose"] or "").split())
+    if not purpose:
+        return "الغرض غير محدد"
+    if purpose_group(purpose) is None:
+        return f"الغرض «{purpose}» ليس بيعًا ولا إيجارًا"
+    if not request_row["property_type"]:
+        return "نوع العقار غير محدد"
+    names = request_district_names(request_row["district"])
+    if not names:
+        return "الحي غير محدد"
+    named = [name for name in names if district_key(name) and not _names_no_district(name, city)]
+    return None if named else f"«{names[0][:LONGEST_NAME]}» ليس اسم حي"
+
+
+SAVE_SLICE = 5000
+
+
+def _save_scores(scores, refresh=True):
     """Save {(request_id, property_id): score}. Rows that exist only get a new score,
-    so an employee's handled/sent marks survive. Returns how many matches are new."""
+    so an employee's handled/sent marks survive. Returns how many matches are new.
+    `refresh=False` is for a caller that brings the requests' summaries up to date itself."""
     from .models import PropertyMatch
 
     if not scores:
         return 0
-    before = PropertyMatch.objects.count()
-    PropertyMatch.objects.bulk_create(
-        [
-            PropertyMatch(request_id=req, property_id=prop, match_score=score)
-            for (req, prop), score in scores.items()
-        ],
-        update_conflicts=True,
-        unique_fields=["request", "property"],
-        update_fields=["match_score"],
-        batch_size=500,
-    )
-    refresh_latest_match({req for req, _ in scores})
-    return PropertyMatch.objects.count() - before
+    # New rows are the ones numbered after the newest there was: counting the whole table
+    # before and after read a million rows twice on every save.
+    newest = PropertyMatch.objects.aggregate(newest=Max("id"))["newest"] or 0
+    # A slice at a time, each its own write: saved in one go, a large pass kept the database's
+    # single write lock until its last row and every page that saves anything waited on it.
+    for pairs in _chunks(list(scores.items()), SAVE_SLICE):
+        PropertyMatch.objects.bulk_create(
+            [PropertyMatch(request_id=req, property_id=prop, match_score=score) for (req, prop), score in pairs],
+            update_conflicts=True,
+            unique_fields=["request", "property"],
+            update_fields=["match_score"],
+            batch_size=500,
+        )
+    if refresh:
+        refresh_latest_match({req for req, _ in scores})
+    return PropertyMatch.objects.filter(id__gt=newest).count()
 
 
 # Each match list reads its own stored summary: public ads, owners' listings, brokers' listings.
@@ -465,15 +677,16 @@ def refresh_requests_matched_to(property_ids):
 
 
 def recount_advert_photos(property_ids):
-    """Photos found to be adverts are hidden, and a listing left with none to show is hidden with
-    them. Sets each listing's count of them from its photos as they are now, and brings up to
-    date what the requests matched to a listing whose count changed show."""
+    """Photos found to be adverts, and photos the check could not read, are hidden, and a
+    listing left with none to show is hidden with them. Sets each listing's count of them from
+    its photos as they are now, and brings up to date what the requests matched to a listing
+    whose count changed show."""
     from .models import Property, PropertyImage
 
     changed = []
     for chunk in _chunks(sorted(set(property_ids))):
         adverts = dict(
-            PropertyImage.objects.filter(property_id__in=chunk, clean_status=PropertyImage.ADVERT)
+            PropertyImage.objects.filter(property_id__in=chunk, clean_status__in=PropertyImage.NOT_SHOWN)
             .order_by().values_list("property_id").annotate(n=Count("id"))
         )
         for pk, recorded in Property.objects.filter(pk__in=chunk).values_list("pk", "advert_image_count"):
@@ -483,7 +696,22 @@ def recount_advert_photos(property_ids):
     refresh_requests_matched_to(changed)
 
 
+def _matched_on_arrival(row_obj, scores):
+    """Saves a new row's first matches and marks the row matched: it used to stay in the queue,
+    and the next pass matched it a second time a minute later. Stamped first, as the pass
+    does, and taken back when the save fails, so the pass still gets a row that wasn't matched."""
+    model = type(row_obj)
+    _stamp(model, [row_obj.pk], timezone.now())
+    try:
+        _save_scores(scores())
+    except Exception:
+        _stamp(model, [row_obj.pk], None)
+        raise
+
+
 def find_matches_for_property(property_obj):
+    """A new listing's matches, found as it is saved. One that can't be matched yet (ended, or
+    no district so far) is left in the queue for the pass."""
     from .models import PropertyMatch, PropertyRequest
 
     row = _row(property_obj, PROPERTY_ROW_FIELDS)
@@ -491,7 +719,7 @@ def find_matches_for_property(property_obj):
     if key is None or not property_obj.is_active:
         return []
 
-    _save_scores({
+    _matched_on_arrival(property_obj, lambda: {
         (req["id"], property_obj.pk): score_match(req, row)
         for req in PropertyRequest.objects.filter(is_active=True).values(*REQUEST_ROW_FIELDS)
         if key in _request_keys(req) and types_match(req["property_type"], row["property_type"])
@@ -500,6 +728,7 @@ def find_matches_for_property(property_obj):
 
 
 def find_matches_for_request(request_obj):
+    """A new request's matches, found as it is saved (see find_matches_for_property)."""
     from .models import Property, PropertyMatch
 
     row = _row(request_obj, REQUEST_ROW_FIELDS)
@@ -507,9 +736,9 @@ def find_matches_for_request(request_obj):
     if not keys or not request_obj.is_active:
         return []
 
-    _save_scores({
+    _matched_on_arrival(request_obj, lambda: {
         (request_obj.pk, prop["id"]): score_match(row, prop)
-        for prop in Property.objects.filter(is_active=True).values(*PROPERTY_ROW_FIELDS)
+        for prop in Property.objects.filter(is_active=True).order_by().values(*PROPERTY_ROW_FIELDS)
         if _property_key(prop) in keys and types_match(row["property_type"], prop["property_type"])
     })
     return list(PropertyMatch.objects.filter(request=request_obj))
@@ -530,7 +759,7 @@ def run_pending_matches(batch_size=5000):
     from .models import Property, PropertyRequest
 
     now = timezone.now()
-    requeue_aged_listings(now)
+    _requeue_aged_when_due(now)
     prop_ids = list(
         Property.objects.filter(matched_at__isnull=True)
         .exclude(Q(district="") | Q(district__isnull=True), created_at__gt=now - INCOMPLETE_GRACE)
@@ -554,19 +783,37 @@ def run_pending_matches(batch_size=5000):
         raise
 
 
+# The newness steps are counted in days, so looking for listings that passed one is worth
+# doing this often, not on every pass: each look reads every listing still up.
+AGED_CHECK_EVERY = timedelta(hours=1)
+_aged_check = {"at": None}
+
+
+def _requeue_aged_when_due(now):
+    last = _aged_check["at"]
+    if last is None or now - last >= AGED_CHECK_EVERY:
+        requeue_aged_listings(now)
+        _aged_check["at"] = now
+
+
 def requeue_aged_listings(now):
     """A listing's newness is part of its matches' scores, so one that has passed a newness
-    step since it was last scored goes back in the queue."""
-    from django.db.models import F
+    step since it was last scored goes back in the queue. Found with one read, and written
+    only when there is one: an update of the whole table for each step took the database's
+    single write lock four times a pass to change nothing."""
     from django.db.models.functions import Coalesce
 
     from .models import Property
 
+    passed_a_step = Q()
     for days, _ in RECENCY_STEPS:
         crossed = timedelta(days=days + 1)
-        Property.objects.annotate(listed=Coalesce("listed_at", "created_at")).filter(
-            is_active=True, listed__lte=now - crossed, matched_at__lt=F("listed") + crossed,
-        ).update(matched_at=None)
+        passed_a_step |= Q(listed__lte=now - crossed, matched_at__lt=F("listed") + crossed)
+    aged = (
+        Property.objects.annotate(listed=Coalesce("listed_at", "created_at"))
+        .filter(passed_a_step, is_active=True).order_by().values_list("id", flat=True)
+    )
+    _stamp(Property, list(aged), None)
 
 
 def _stamp(model, ids, value):
@@ -643,7 +890,8 @@ def _match_rows(prop_ids, req_ids):
 
     if pending_reqs:
         properties_by_key = defaultdict(list)
-        for prop in Property.objects.filter(is_active=True).values(*PROPERTY_ROW_FIELDS):
+        # order_by(): the model's default order would sort every listing by a date with no index.
+        for prop in Property.objects.filter(is_active=True).order_by().values(*PROPERTY_ROW_FIELDS):
             key = _property_key(prop)
             if key:
                 properties_by_key[key].append(prop)
@@ -653,9 +901,11 @@ def _match_rows(prop_ids, req_ids):
                     if types_match(req["property_type"], prop["property_type"]):
                         scores[(req["id"], prop["id"])] = score_match(req, prop)
 
-    created = _save_scores(scores)
+    created = _save_scores(scores, refresh=False)
 
-    # A row that ended or changed score can lose visible matches without any new pair.
+    # A row that ended or changed score can lose visible matches without any new pair. Every
+    # request with a pair saved above is among these too: it is pending itself, or matched to
+    # a pending listing.
     affected = set(req_ids)
     affected |= _retire_stale("request_id", "property", [req["id"] for req in pending_reqs], scores)
     affected |= _retire_stale("property_id", "request", [prop["id"] for prop in pending_props], scores)

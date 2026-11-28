@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { digitsOnly, groupDigits } from "@/app/(public)/_lib/format";
 import { MenuActions, QuickChoice } from "@/components/FilterMenu";
 import type { FilterOption } from "@/lib/types";
 
@@ -79,16 +80,22 @@ export function RangePanel({
   max,
   choices,
   unit,
+  hint,
   onApply,
 }: {
   min?: string;
   max?: string;
   choices: readonly RangeChoice[];
   unit?: string;
+  /** A line under the fields, for what the numbers mean when that isn't plain. */
+  hint?: string;
   onApply: (min: string, max: string) => void;
 }) {
-  const [low, setLow] = useState(min ?? "");
-  const [high, setHigh] = useState(max ?? "");
+  const [low, setLow] = useState(() => wholeNumber(min ?? ""));
+  const [high, setHigh] = useState(() => wholeNumber(max ?? ""));
+  const [refused, setRefused] = useState(false);
+  // "From" above "to" matches nothing, and the empty list would look like there is nothing to show.
+  const upsideDown = low !== "" && high !== "" && Number(low) > Number(high);
 
   return (
     <>
@@ -113,30 +120,84 @@ export function RangePanel({
         <NumberField label={`من${unit ? ` (${unit})` : ""}`} value={low} onChange={setLow} />
         <NumberField label={`إلى${unit ? ` (${unit})` : ""}`} value={high} onChange={setHigh} />
       </div>
+      {hint && <p className="mt-2 text-xs text-slate-500">{hint}</p>}
+      {/* Said only once applying was tried: while a number is being typed it is often the smaller for a moment. */}
+      {refused && upsideDown && (
+        <p role="alert" className="mt-2 text-xs font-medium text-danger">
+          الحد الأدنى أكبر من الحد الأعلى.
+        </p>
+      )}
       <MenuActions
         onClear={() => {
           setLow("");
           setHigh("");
         }}
-        onApply={() => onApply(low, high)}
+        onApply={() => {
+          if (upsideDown) setRefused(true);
+          else onApply(low, high);
+        }}
       />
     </>
   );
 }
 
+/** What was typed as a whole number with no leading zeros, or nothing. */
+function wholeNumber(text: string): string {
+  const digits = digitsOnly(text);
+  return digits ? String(Number(digits)) : "";
+}
+
+/** A whole number shown with its thousands apart as it is typed: 1500000 reads as 1,500,000.
+ * A text box, because a number box can't show the commas. */
 function NumberField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="block text-xs font-medium text-slate-500">
       {label}
       <input
-        type="number"
+        type="text"
         inputMode="numeric"
-        min={0}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className={`${FIELD} mt-1 text-center`}
+        dir="ltr"
+        // 12 digits and their commas: more than any price, and still a number JavaScript keeps exact.
+        maxLength={15}
+        value={groupDigits(value)}
+        onChange={(event) => onChange(wholeNumber(event.target.value))}
+        className={`${FIELD} mt-1 text-center tabular-nums`}
       />
     </label>
+  );
+}
+
+/** One value or none: a press on a row applies it, since there is nothing more to say. */
+export function ChoicePanel({
+  label,
+  choices,
+  chosen,
+  onApply,
+}: {
+  /** What is being chosen, for screen readers. */
+  label: string;
+  choices: readonly { value: string; label: string }[];
+  chosen?: string;
+  onApply: (value: string | undefined) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-col gap-1">
+      {[{ value: undefined, label: "الكل" }, ...choices].map((choice) => {
+        const selected = chosen === choice.value;
+        return (
+          <button
+            key={choice.label}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onApply(choice.value)}
+            className={`option ${selected ? "is-on" : ""}`}
+          >
+            {choice.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

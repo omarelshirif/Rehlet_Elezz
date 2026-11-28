@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { CustomerRequest } from "@/lib/types";
 import SourceDate, { SeriousBadge } from "@/components/SourceDate";
+import { editRequestHref } from "@/lib/list-params";
 
 function RequestStatus({ req }: { req: CustomerRequest }) {
   if (req.hidden_by_staff) return <span className="text-slate-500 font-medium">محذوف من القائمة</span>;
@@ -8,8 +9,15 @@ function RequestStatus({ req }: { req: CustomerRequest }) {
   return <span className="text-emerald-700 font-medium">ساري</span>;
 }
 
-/** Every request of one customer, on the customer's page. */
-export default function CustomerRequestsTable({ requests }: { requests: CustomerRequest[] }) {
+/** Requests of one customer, on the customer's page. */
+export default function CustomerRequestsTable({
+  requests,
+  backTo,
+}: {
+  requests: CustomerRequest[];
+  /** The customer's page, for the edit form to return to after saving. */
+  backTo: string;
+}) {
   return (
     <table className="w-full text-sm">
       <thead>
@@ -64,10 +72,10 @@ export default function CustomerRequestsTable({ requests }: { requests: Customer
             <td className="p-4">
               <div className="flex flex-col gap-1 whitespace-nowrap">
                 <Link href={`/employee/matches/${req.id}`} className="text-navy font-medium underline">
-                  صفحة المطابقات
+                  صفحة التوافقات
                 </Link>
                 {!req.hidden_by_staff && (
-                  <Link href={`/employee/requests/${req.id}/edit`} className="text-navy font-medium underline">
+                  <Link href={editRequestHref(req.id, backTo)} className="text-navy font-medium underline">
                     تعديل الطلب
                   </Link>
                 )}

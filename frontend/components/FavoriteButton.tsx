@@ -3,6 +3,44 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+/** Takes a saved listing off the favourites, in words: for a card that has no heart to press
+ * because its advert ended. */
+export function RemoveFavoriteButton({ propertyId }: { propertyId: number }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const remove = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const res = await fetch(`/api/account/favorites/${propertyId}`, { method: "DELETE" });
+      if (res.ok) {
+        // The card goes with the refreshed list, so the button stays busy until then.
+        router.refresh();
+        return;
+      }
+    } catch {
+      // Said below, the same as a refusal.
+    }
+    setFailed(true);
+    setBusy(false);
+  };
+
+  return (
+    <div className="mt-3">
+      <button type="button" onClick={remove} disabled={busy} className="btn btn-outline btn-sm w-full">
+        {busy ? "جارِ الإزالة..." : "إزالة من المفضلة"}
+      </button>
+      {failed && (
+        <p role="alert" className="mt-1 text-xs font-medium text-danger">
+          تعذرت الإزالة، حاول مرة أخرى.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function FavoriteButton({
   propertyId,
   saved: initiallySaved,
@@ -18,7 +56,9 @@ export default function FavoriteButton({
 
   const toggle = async () => {
     if (!loggedIn) {
-      router.push("/login");
+      // Saving needs an account. The sign-in page says so, and brings the visitor back to this
+      // listing instead of leaving them on the front page to find it again.
+      router.push(`/login?next=${encodeURIComponent(`/properties/${propertyId}`)}&for=favorite`);
       return;
     }
     const next = !saved;

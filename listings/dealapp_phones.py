@@ -1,13 +1,14 @@
 """Asking DealApp for one customer's number, the way its call and WhatsApp buttons do.
 
 DealApp records each ask as this account contacting the request, and put the account under
-review after about a hundred in a row, so this is for one request at a time.
+review after about a hundred in a row, so this is for one request at a time, and an ask that
+brought no number is still recorded as one of the day's (see phone_pulls).
 """
 import httpx
-from django.conf import settings
 
 from listings.management.commands.check_listings import DEALAPP_REQUEST_URL
 from listings.management.commands.sync_requests import DEALAPP_CONTACT_URL, contact_method, get_random_headers
+from listings.phone_pulls import counts_as_ask, record_ask
 from listings.phones import normalize_phone
 from listings.source_keys import DEALAPP, get_key
 
@@ -54,8 +55,11 @@ def pull_request_phone(external_id):
             )
     except httpx.HTTPError:
         return None, UNREACHABLE
-    if reply.status_code != 200:
-        return None, _refusal(reply)
-    data = _body(reply).get("data")
+    data = _body(reply).get("data") if reply.status_code == 200 else None
     phone = normalize_phone(data.get("phone")) if isinstance(data, dict) else None
-    return (phone, "") if phone else (None, "ديل أب لم يرجّع رقمًا صالحًا")
+    if phone:
+        return phone, ""
+    if counts_as_ask(reply):
+        # The button's ask is one of the day's too, and the hourly pass must not repeat it.
+        record_ask(external_id)
+    return None, _refusal(reply) if reply.status_code != 200 else "لم يُعِد ديل أب رقمًا صالحًا"

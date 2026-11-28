@@ -11,6 +11,13 @@ from listings.models import Property, PropertyMatch, PropertyRequest
 class Command(BaseCommand):
     help = "Scores every stored match again. Only the score changes: handled and sent marks stay."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--rematch", action="store_true",
+            help="Also queue every open request for the matching pass: after a change in what "
+                 "matches what (district spellings, type words), not only in how well.",
+        )
+
     def handle(self, *args, **options):
         now = timezone.now()
         requests = {row["id"]: row for row in PropertyRequest.objects.values(*REQUEST_ROW_FIELDS)}
@@ -30,4 +37,9 @@ class Command(BaseCommand):
         Property.objects.filter(matched_at__isnull=False).update(matched_at=now)
         refresh_latest_match(set(requests))
         rescored = sum(len(ids) for ids in changed.values())
-        self.stdout.write(f"matches: {total} | rescored: {rescored}")
+        queued = ""
+        if options["rematch"]:
+            # Scoring again only touches pairs already stored; the pass finds the new ones.
+            count = PropertyRequest.objects.filter(is_active=True).update(matched_at=None)
+            queued = f" | requests queued: {count}"
+        self.stdout.write(f"matches: {total} | rescored: {rescored}{queued}")

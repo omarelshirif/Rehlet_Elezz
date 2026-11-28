@@ -7,7 +7,7 @@ paths:
 
 # React Standards (Rehlet Elezz frontend)
 
-Applies to `frontend/` once it's scaffolded (RTL Arabic UI, Tailwind, navy `#0f172a` / gold `#eab308`).
+Applies to `frontend/` (RTL Arabic UI, React 19, Tailwind 4). The colours are tokens in `frontend/app/globals.css`, used through their classes (`text-navy`, `bg-gold`, `border-line`…) and never written as hex in a component: navy `#0f172a`, gold `#c9a24b`, deep gold `#7d5d16` for gold text on white.
 
 ## Component Rules
 

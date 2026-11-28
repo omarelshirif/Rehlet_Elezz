@@ -89,7 +89,7 @@ class RequestSyncPullsPhonesTests(TransactionTestCase):
         command = self._sync([request_item(1)], [reply(200, "0")])
         self.assertIsNone(self._phone(1))
         self.assertIn(f"لم يرجّع رقم عميل الطلب {1:024x} (200)", command.stdout.getvalue())
-        self.assertIn("أرقام عملاء: 0 (لم يرجع: 1)", command.stdout.getvalue())
+        self.assertIn("أرقام العملاء 0 (لم يرجع 1)", command.stdout.getvalue())
 
     def test_a_rate_limit_stops_asking_for_the_rest_of_the_run(self):
         command = self._sync([request_item(1), request_item(2)], [reply(429)])

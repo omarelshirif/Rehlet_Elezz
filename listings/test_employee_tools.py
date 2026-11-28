@@ -57,10 +57,13 @@ class PropertyEditTests(StaffTestCase):
         resp = self.client.patch(f"/api/employee/properties/{prop.id}/", {"manager": plain.id}, format="json")
         self.assertEqual(resp.status_code, 400)
 
-    def test_deleting_own_listing_removes_it(self):
+    def test_deleting_own_listing_hides_it_like_a_synced_one(self):
         prop = make_property()
         self.assertEqual(self.client.delete(f"/api/employee/properties/{prop.id}/").status_code, 204)
-        self.assertFalse(Property.objects.filter(pk=prop.pk).exists())
+        prop.refresh_from_db()
+        self.assertTrue(prop.hidden_by_staff)
+        self.assertFalse(prop.is_active)
+        self.assertEqual(self.client.get(f"/api/properties/{prop.id}/").status_code, 404)
 
     def test_deleting_a_synced_listing_hides_it_and_sync_cannot_bring_it_back(self):
         prop = make_property("123")

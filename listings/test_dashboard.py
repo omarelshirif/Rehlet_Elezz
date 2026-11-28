@@ -26,7 +26,8 @@ class DashboardNumbersTests(APITestCase):
         stats = self._stats()
         self.assertEqual(stats["listings_by_kind"], {"ad": 2, "owner": 1, "broker": 1})
         self.assertEqual(stats["customer_properties_count"], 4)
-        self.assertEqual(stats["agency_properties_count"], 1)
+        # Ours: the one on the staff's own tab, which the site doesn't show while it has no photo.
+        self.assertEqual((stats["agency_listings_count"], stats["agency_properties_count"]), (1, 0))
 
     def test_an_empty_platform_reports_zeros_for_every_kind(self):
         self.assertEqual(self._stats()["listings_by_kind"], {"ad": 0, "owner": 0, "broker": 0})

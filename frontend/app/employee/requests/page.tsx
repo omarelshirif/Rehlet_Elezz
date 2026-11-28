@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import DeleteRequestButton from "@/components/DeleteRequestButton";
 import Link from "next/link";
 import { employeeListFetch } from "@/lib/api-server";
@@ -9,14 +10,21 @@ import Pagination from "@/components/Pagination";
 import RestoreButton from "@/components/RestoreButton";
 import SortHeader from "@/components/SortHeader";
 import SourceDate, { SeriousBadge } from "@/components/SourceDate";
-import { pickPageSize, pickSort } from "@/lib/list-params";
+import { editRequestHref, hrefWith, pickPageSize, pickSort } from "@/lib/list-params";
 import CustomerLink from "@/components/CustomerLink";
+import EmployeePhoneLinks from "@/components/EmployeePhoneLinks";
+import EmployeeRequestBudget from "@/components/EmployeeRequestBudget";
+import EmployeeRequestWork from "@/components/EmployeeRequestWork";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "الطلبات" };
 
 const SORTS = ["date", "customer", "type", "category", "purpose", "district", "price", "assigned"] as const;
 const DEFAULT_SORT = "-date";
 const PAGE_SIZES = [12, 25, 50, 100] as const;
+// On a phone the table scrolls sideways: the customer stays in view, so a row is never anonymous.
+const STICKY_FIRST = "max-md:sticky max-md:start-0 max-md:z-10";
 
 export default async function EmployeeRequestsPage({
   searchParams,
@@ -41,6 +49,8 @@ export default async function EmployeeRequestsPage({
     sort: sort === DEFAULT_SORT ? undefined : sort,
     page_size: pageSize === PAGE_SIZES[0] ? undefined : String(pageSize),
   };
+  // This very view, for the edit page to come back to after saving.
+  const here = `/employee/requests${hrefWith({ ...keep, page: page > 1 ? String(page) : undefined }).replace(/^\?$/, "")}`;
 
   const query = new URLSearchParams({ ...filters, page: String(page), sort, page_size: String(pageSize) });
   if (hidden) query.set("hidden", "1");
@@ -60,13 +70,22 @@ export default async function EmployeeRequestsPage({
       <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
         <div>
           <h1 className="page-title">طلبات العملاء</h1>
-          <p className="text-slate-500 font-normal">{data.count} طلب</p>
+          <p className="text-slate-500 font-normal">{data.count.toLocaleString("en-US")} طلب</p>
         </div>
         <Link
           href="/employee/requests/new"
           className="btn btn-accent"
         >
           + إضافة طلب جديد
+        </Link>
+      </div>
+
+      <div className="flex gap-3 mb-6">
+        <Link href="/employee/requests" className={`tab ${hidden ? "" : "is-on"}`}>
+          الطلبات
+        </Link>
+        <Link href="/employee/requests?hidden=1" className={`tab ${hidden ? "is-on" : ""}`}>
+          المحذوفة
         </Link>
       </div>
 
@@ -84,38 +103,40 @@ export default async function EmployeeRequestsPage({
           matchNumbers={false}
         />
       )}
-      <div className="mb-4">
-        <Link
-          href={hidden ? "/employee/requests" : "/employee/requests?hidden=1"}
-          className="text-sm font-medium text-navy underline"
-        >
-          {hidden ? "رجوع للطلبات" : "عرض الطلبات المحذوفة"}
-        </Link>
-      </div>
 
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="table-head">
-              <SortHeader label="العميل" name="customer" {...sortProps} />
+              <SortHeader label="العميل" name="customer" className={`${STICKY_FIRST} bg-slate-100`} {...sortProps} />
               <SortHeader label="النوع" name="type" {...sortProps} />
               <SortHeader label="التصنيف" name="category" {...sortProps} />
               <SortHeader label="الغرض" name="purpose" {...sortProps} />
               <SortHeader label="المدينة / الحي" name="district" {...sortProps} />
-              <SortHeader label="السعر" name="price" firstDescending {...sortProps} />
+              <SortHeader label="الميزانية" name="price" firstDescending {...sortProps} />
               <SortHeader label="تاريخ الطلب" name="date" firstDescending {...sortProps} />
               <SortHeader label="المسؤول" name="assigned" {...sortProps} />
+              <th className="p-4">حال العمل</th>
               <th className="p-4"></th>
             </tr>
           </thead>
           <tbody>
             {data.results.map((req) => (
               <tr key={req.id} className="border-t border-line">
-                <td className="p-4 font-medium text-slate-800 min-w-32">
+                <td className={`p-4 font-medium text-slate-800 min-w-32 bg-white ${STICKY_FIRST}`}>
                   <CustomerLink customer={req.customer} />
                   <div className="text-xs text-slate-500 font-normal">
-                    <span dir="ltr">{req.customer?.phone || "الرقم غير متاح"}</span>
+                    {req.customer?.phone ? <EmployeePhoneLinks phone={req.customer.phone} /> : "الرقم غير متاح"}
                   </div>
+                  {!hidden && (
+                    // The actions column is a long scroll away on a phone.
+                    <Link
+                      href={`/employee/matches/${req.id}`}
+                      className="mt-1 inline-block text-xs font-semibold text-navy underline md:hidden"
+                    >
+                      عرض التوافقات
+                    </Link>
+                  )}
                 </td>
                 <td className="p-4">
                   {req.request_type}
@@ -133,11 +154,16 @@ export default async function EmployeeRequestsPage({
                 <td className="p-4">
                   {[req.district, req.city].filter(Boolean).join(" - ")}
                 </td>
-                <td className="p-4 font-medium">{req.price_display}</td>
+                <td className="p-4 font-medium">
+                  <EmployeeRequestBudget request={req} />
+                </td>
                 <td className="p-4 whitespace-nowrap text-slate-600">
                   <SourceDate date={req.requested_at} addedAt={req.created_at} />
                 </td>
                 <td className="p-4 text-slate-600">{req.assigned_to_name || "—"}</td>
+                <td className="p-4">
+                  <EmployeeRequestWork request={req} editHref={editRequestHref(req.id, here)} linked={!hidden} />
+                </td>
                 <td className="py-4 ps-2 pe-4">
                   {hidden ? (
                     <RestoreButton endpoint={`/api/employee/requests/${req.id}/restore`} />
@@ -149,9 +175,10 @@ export default async function EmployeeRequestsPage({
                     >
                       عرض التوافقات
                     </Link>
-                    {/* The lesser actions share one line, so a row stays as tall as its text. */}
+                    {/* The lesser actions share one line, so a row stays as tall as its text.
+                        Delete stands apart behind a rule: beside "تعديل" it was pressed by mistake. */}
                     <div className="flex items-center gap-3 text-xs font-medium whitespace-nowrap">
-                      <Link href={`/employee/requests/${req.id}/edit`} className="text-slate-600 underline hover:text-navy">
+                      <Link href={editRequestHref(req.id, here)} className="text-slate-600 underline hover:text-navy">
                         تعديل
                       </Link>
                       {req.link?.startsWith("http") && (
@@ -164,11 +191,13 @@ export default async function EmployeeRequestsPage({
                           {req.link.includes("dealapp.sa") ? "ديل أب" : "المصدر"}
                         </a>
                       )}
-                      <DeleteRequestButton
-                        requestId={req.id}
-                        permanent={!req.external_id}
-                        label="حذف"
-                      />
+                      <span className="border-s border-line ps-2">
+                        <DeleteRequestButton
+                          requestId={req.id}
+                          permanent={!req.external_id}
+                          label="حذف"
+                        />
+                      </span>
                     </div>
                   </div>
                   )}
@@ -177,8 +206,8 @@ export default async function EmployeeRequestsPage({
             ))}
             {data.results.length === 0 && (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-slate-500 font-medium">
-                  لا توجد طلبات
+                <td colSpan={10} className="p-8 text-center text-slate-500 font-medium">
+                  {hidden ? "لا توجد طلبات محذوفة" : "لا توجد طلبات"}
                 </td>
               </tr>
             )}

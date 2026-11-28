@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import EmployeePropertiesList from "@/components/EmployeePropertiesList";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "عقارات الوسطاء" };
 
 type SearchParams = Promise<{
   type?: string;

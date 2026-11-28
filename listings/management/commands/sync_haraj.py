@@ -17,11 +17,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import OperationalError
 from django.utils import timezone
 
+from listings.customers import seeker_kind
 from listings.haraj import EXTERNAL_ID_PREFIX, is_request, listing_fields, plain, request_fields
 from listings.models import Customer, Property, PropertyImage, PropertyRequest, SyncProgress
 from listings.request_wishes import wishes_from_note
 from listings.sync_city import HARAJ, progress_for, region_of, same_city, selected_cities
-from listings.sync_runner import LOOKBACK, describe_item_errors, error_kind, recent_cutoff, source_datetime
+from listings.sync_runner import (
+    LOOKBACK, checkpoint_may_move, error_kind, failed_part, price_change_note, recent_cutoff, result_line,
+    save_synced, source_datetime,
+)
 
 TASK = "haraj"
 GRAPHQL_URL = "https://graphql.haraj.com.sa/"
@@ -62,6 +66,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.limit = options.get("limit")
         self.item_errors = Counter()
+        self.failed_ids = set()
         totals = Counter()
         cities = selected_cities(HARAJ)
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
@@ -71,35 +76,37 @@ class Command(BaseCommand):
                 if self.failure:
                     break
 
-        summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
-        if totals["untyped"]:
-            summary += f" | بلا نوع أو غرض واضح: {totals['untyped']}"
-        if totals["requests_saved"] or totals["requests_updated"]:
-            summary += (
-                f" | طلبات «مطلوب»: جديد {totals['requests_saved']}، محدّث {totals['requests_updated']}"
+        requests_seen = totals["requests_saved"] or totals["requests_updated"]
+        summary = result_line(
+            "إعلانات حراج", f"جديد {totals['saved']}", f"محدّث {totals['updated']}",
+            totals["untyped"] and f"بلا نوع أو غرض واضح {totals['untyped']}",
+            requests_seen and (
+                f"طلبات «مطلوب» جديدة {totals['requests_saved']} ومحدّثة {totals['requests_updated']}"
                 f" (قابل للمطابقة {totals['requests_matchable']})"
-            )
-        if totals["requests_unnamed"]:
-            summary += f" | طلبات بلا صاحب: {totals['requests_unnamed']}"
-        if totals["ended"]:
-            summary += f" | انتهى: {totals['ended']}"
-        if self.item_errors:
-            summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
+            ),
+            totals["requests_unnamed"] and f"طلبات بلا صاحب {totals['requests_unnamed']}",
+            totals["ended"] and f"انتهى {totals['ended']}",
+            failed_part(self.item_errors),
+        )
         if self.failure:
             raise CommandError(f"{self.failure} | {summary}")
-        self.stdout.write(self.style.SUCCESS(f"🎉 اكتملت مزامنة حراج: {summary}"))
+        self.stdout.write(self.style.SUCCESS(summary))
 
     def _sync_city(self, client, city, totals):
-        """One city's posts. Its checkpoint moves only when every page was read and saved."""
+        """One city's posts. Its checkpoint moves only when every page was read and saved, or
+        when the only posts that failed are ones that fail cycle after cycle."""
         self.city = city
         started = timezone.now()
         progress = progress_for(TASK, city)
         cutoff = recent_cutoff(progress, started)
         self.stdout.write(f"📍 السحب من مدينة: {city.name}")
         errors_before = sum(self.item_errors.values())
+        self.failed_ids = set()
 
         finished = self._read_posts(client, cutoff, totals)
-        if not finished or self.limit is not None or sum(self.item_errors.values()) > errors_before:
+        if not finished or self.limit is not None:
+            return
+        if not checkpoint_may_move(TASK, city, self.failed_ids, sum(self.item_errors.values()) - errors_before):
             return
         SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
         totals["ended"] += self._retire_unseen(started)
@@ -135,6 +142,7 @@ class Command(BaseCommand):
                     except Exception as error:  # One bad post mustn't stop the rest.
                         self.stdout.write(self.style.ERROR(f"   ❌ {post.get('id')}: {error}"))
                         self.item_errors[error_kind(error)] += 1
+                        self.failed_ids.add(post.get("id"))
                     continue
                 fields = listing_fields(post)
                 if fields is None:
@@ -148,6 +156,7 @@ class Command(BaseCommand):
                 except Exception as error:  # One bad post mustn't stop the rest.
                     self.stdout.write(self.style.ERROR(f"   ❌ {post.get('id')}: {error}"))
                     self.item_errors[error_kind(error)] += 1
+                    self.failed_ids.add(post.get("id"))
                 taken += 1
                 if self.limit is not None and taken >= self.limit:
                     self.stdout.write(f"🎯 وصلنا للحد المطلوب ({self.limit}).")
@@ -197,19 +206,16 @@ class Command(BaseCommand):
 
     def _save(self, client, post, fields):
         external_id = f"{EXTERNAL_ID_PREFIX}{post['id']}"
-        rows = Property.objects.filter(external_id=external_id)
-        # What an employee corrected by hand stays as they left it.
-        edited = rows.values_list("staff_edited_fields", flat=True).first() or []
-        # Seen now: a post no run sees for a month is taken out.
+        # Seen now: a post no run sees for a month is taken out. Beyond that stamp only what
+        # differs from the stored row is written, and what an employee corrected stays.
         fields = {**fields, "source_checked_at": timezone.now()}
-        prop, created = Property.objects.update_or_create(
-            external_id=external_id,
-            defaults={name: value for name, value in fields.items() if name not in edited},
-            create_defaults=fields,
-        )
+        saved = save_synced(Property, {"external_id": external_id}, fields)
+        prop = saved.row
+        if "price_display" in saved.changed:
+            self.stdout.write(price_change_note(saved))
         if "images" not in prop.staff_edited_fields and not prop.images.exists():
             self._download_photos(client, prop, post)
-        return created
+        return saved.created
 
     def _save_request(self, post, totals):
         """A "مطلوب" post is a customer asking, so it is kept as a request under whoever posted it."""
@@ -217,18 +223,19 @@ class Command(BaseCommand):
         if not author_id:
             totals["requests_unnamed"] += 1
             return
+        fields = request_fields(post, self._known_districts())
         # Haraj shows no number here, so the account is who the customer is until one is known.
         customer, _ = Customer.objects.get_or_create(
             external_id=f"{EXTERNAL_ID_PREFIX}{author_id}",
             defaults={
                 "name": str(post.get("authorUsername") or "عميل من حراج").strip()[:200],
-                "customer_type": "buyer", "identity": Customer.SEEKER,
+                # A tenant for a post asking to rent; unsaid, the model's own default.
+                "identity": Customer.SEEKER, **seeker_kind(fields["purpose"]),
             },
         )
-        fields = request_fields(post, self._known_districts())
-        request_obj, created = PropertyRequest.objects.update_or_create(
-            external_id=f"{EXTERNAL_ID_PREFIX}{post['id']}",
-            defaults={
+        request_obj, created, _ = save_synced(
+            PropertyRequest, {"external_id": f"{EXTERNAL_ID_PREFIX}{post['id']}"},
+            {
                 **fields, "customer": customer, "city": self.city.name, "region": region_of(self.city.name),
                 "source_checked_at": timezone.now(),
             },

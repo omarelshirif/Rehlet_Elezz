@@ -65,22 +65,25 @@ class NextScoreTests(SimpleTestCase):
         villa = dict(price_display="2,000,000", area=300, rooms=5)
         # Only an area was asked for, and it is half off: that is the whole score.
         self.assertEqual(self.score(request(area="600 م²"), listing(**villa)), 10)
-        # The same listing for a customer who also named a budget it fits and rooms it has.
+        # The same listing for a customer who also named a budget it fits and rooms it has:
+        # 74 of what was asked for, placed among the listings inside the budget (80 to 100).
         asked_more = request(area="600 م²", max_price=2_000_000, min_rooms=5)
-        self.assertEqual(self.score(asked_more, listing(**villa)), 74)
+        self.assertEqual(self.score(asked_more, listing(**villa)), 87)
 
     def test_how_new_a_listing_is_orders_them_but_hides_none_by_itself(self):
         # Nothing to compare: every listing stays, newest on top, and under the ones that were
         # measured and fit.
         scores = [self.score(request(), listing(days_old=days)) for days in (3, 45, 300)]
         self.assertEqual(scores, [75, 68, 60])
-        # A budget was named and the listing has no price: the same, nothing could be compared.
-        self.assertEqual(self.score(request(max_price=2_000_000), listing(days_old=3)), 75)
+        # A budget was named and the listing has no price: still newest first, among the
+        # listings whose price is unknown (60 to 69).
+        budgeted = [self.score(request(max_price=2_000_000), listing(days_old=days)) for days in (3, 45, 300)]
+        self.assertEqual(budgeted, [69, 65, 60])
 
     def test_a_listing_with_no_price_stays_under_the_priced_ones_for_a_customer_with_a_budget(self):
         wanted = request(max_price=2_000_000, area="600 م²")
         self.assertEqual(self.score(wanted, listing(price_display="1,900,000", area=600)), 100)
-        self.assertEqual(self.score(wanted, listing(area=600)), 85)
+        self.assertEqual(self.score(wanted, listing(area=600)), 69)
         # No budget was named, so the missing price takes nothing away.
         self.assertEqual(self.score(request(area="600 م²"), listing(area=600)), 100)
         # It fits what was asked for and is a year old: still shown.

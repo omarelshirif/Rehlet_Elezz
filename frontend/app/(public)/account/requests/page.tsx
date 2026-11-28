@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import CancelRequestButton from "@/components/CancelRequestButton";
 import Pagination from "@/components/Pagination";
@@ -5,10 +6,12 @@ import { accountListFetch } from "@/lib/api-server";
 import type { FilterOption, MyRequest, Paginated } from "@/lib/types";
 import ListFilters from "@/components/ListFilters";
 import { pickListFilters } from "@/lib/list-filters";
+import { formatDate } from "@/components/SourceDate";
 
 const FILTERS = ["type", "category", "district", "date_from", "date_to"] as const;
 type RequestOptions = { types: FilterOption[]; categories: FilterOption[]; districts: FilterOption[] };
 
+export const metadata: Metadata = { title: "طلباتي" };
 export const dynamic = "force-dynamic";
 
 export default async function MyRequestsPage({
@@ -60,8 +63,14 @@ export default async function MyRequestsPage({
               <h2 className="font-bold text-lg text-navy">
                 {request.request_type} - {request.property_type}
               </h2>
-              <span className="text-sm text-slate-500 font-normal">
-                {new Date(request.created_at).toLocaleDateString("ar-EG")}
+              <span className="flex items-center gap-3 text-sm text-slate-500 font-normal">
+                {/* All the account is told about a request's progress: whether anything fits it yet. */}
+                {request.match_count > 0 ? (
+                  <span className="badge badge-success">وُجدت عقارات مناسبة</span>
+                ) : (
+                  <span className="badge badge-neutral">قيد البحث</span>
+                )}
+                <time dateTime={request.created_at}>{formatDate(request.created_at)}</time>
               </span>
             </div>
             <p className="text-sm text-slate-500 font-normal">

@@ -3,6 +3,8 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { CUSTOMER_IDENTITIES, identityLabel } from "@/components/CustomerIdentity";
+import EmployeeChoiceMenu from "@/components/EmployeeChoiceMenu";
+import EmployeeFilterChips from "@/components/EmployeeFilterChips";
 import FilterMenu from "@/components/FilterMenu";
 import { ChecklistPanel, DatePanel, RangePanel, type RangeChoice } from "@/components/FilterPanels";
 import { Spinner } from "@/components/PendingMark";
@@ -30,7 +32,18 @@ const SENT_CHOICES = [
   { value: "yes", label: "تم الإرسال" },
   { value: "no", label: "لم يُرسل بعد" },
 ] as const;
-const sentLabel = (value?: string) => SENT_CHOICES.find((choice) => choice.value === value)?.label;
+// Whether the customer can be reached: seven requests in ten come from a source that hides the number.
+const PHONE_CHOICES = [
+  { value: "yes", label: "له رقم جوال" },
+  { value: "no", label: "بلا رقم جوال" },
+] as const;
+// Whether the request is still open at its source. The match lists hold open requests only.
+const ACTIVE_CHOICES = [
+  { value: "yes", label: "الطلبات النشطة" },
+  { value: "no", label: "المنتهية عند المصدر" },
+] as const;
+const labelIn = (choices: readonly { value: string; label: string }[], value?: string) =>
+  choices.find((choice) => choice.value === value)?.label;
 
 const listOf = (value?: string) => (value ? value.split(",").filter(Boolean) : []);
 
@@ -123,14 +136,21 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
     ...(values.own === "yes"
       ? [{ key: "own", label: "طلباتنا فقط", remove: () => apply({ own: undefined }) }]
       : []),
-    ...(sentLabel(values.sent)
-      ? [{ key: "sent", label: sentLabel(values.sent) ?? "", remove: () => apply({ sent: undefined }) }]
-      : []),
+    ...(
+      [
+        ["sent", SENT_CHOICES],
+        ["phone", PHONE_CHOICES],
+        ["active", ACTIVE_CHOICES],
+      ] as const
+    ).flatMap(([name, choices]) => {
+      const label = labelIn(choices, values[name]);
+      return label ? [{ key: name, label, remove: () => apply({ [name]: undefined }) }] : [];
+    }),
     ...(values.score_min || values.score_max
       ? [
           {
             key: "score",
-            label: `التطابق ${rangeText(values.score_min, values.score_max, "%")}`,
+            label: `التوافق ${rangeText(values.score_min, values.score_max, "%")}`,
             remove: () => apply({ score_min: undefined, score_max: undefined }),
           },
         ]
@@ -222,7 +242,7 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
         {checklist("district", "الحي", options.districts, "ابحث عن حي")}
         {matchNumbers && (
           <>
-        <FilterMenu label="التطابق" summary={rangeText(values.score_min, values.score_max, "%")}>
+        <FilterMenu label="التوافق" summary={rangeText(values.score_min, values.score_max, "%")}>
           {(close) => (
             <RangePanel
               min={values.score_min}
@@ -251,58 +271,30 @@ export default function MatchFilters({ options, values, keep, oursCount = 0, mat
         </FilterMenu>
           </>
         )}
-        <FilterMenu label="الإرسال للعميل" summary={sentLabel(values.sent)}>
-          {(close) => (
-            <div className="flex flex-col gap-1 p-2" role="radiogroup" aria-label="الإرسال للعميل">
-              {[{ value: undefined, label: "الكل" }, ...SENT_CHOICES].map((choice) => {
-                const selected = sentLabel(values.sent) ? values.sent === choice.value : !choice.value;
-                return (
-                  <button
-                    key={choice.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => {
-                      apply({ sent: choice.value });
-                      close();
-                    }}
-                    className={`option ${selected ? "is-on" : ""}`}
-                  >
-                    {choice.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </FilterMenu>
+        <EmployeeChoiceMenu
+          label="الإرسال للعميل"
+          value={values.sent}
+          choices={SENT_CHOICES}
+          onChoose={(sent) => apply({ sent })}
+        />
+        <EmployeeChoiceMenu
+          label="رقم الجوال"
+          value={values.phone}
+          choices={PHONE_CHOICES}
+          onChoose={(phone) => apply({ phone })}
+        />
+        {!matchNumbers && (
+          <EmployeeChoiceMenu
+            label="حالة الطلب"
+            value={values.active}
+            choices={ACTIVE_CHOICES}
+            onChoose={(active) => apply({ active })}
+          />
+        )}
         {pending && <Spinner className="text-navy ms-1" />}
       </div>
 
-      {chips.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {chips.map((chip) => (
-            <span
-              key={chip.key}
-              className="badge badge-gold-soft gap-1 py-1 ps-3 pe-1"
-            >
-              {chip.label}
-              <button
-                type="button"
-                onClick={chip.remove}
-                aria-label={`إزالة ${chip.label}`}
-                className="flex size-5 items-center justify-center rounded-full hover:bg-gold/30"
-              >
-                <svg viewBox="0 0 10 10" aria-hidden className="size-2.5">
-                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                </svg>
-              </button>
-            </span>
-          ))}
-          <button type="button" onClick={clearAll} className="text-xs font-bold text-slate-500 underline hover:text-navy">
-            مسح الكل
-          </button>
-        </div>
-      )}
+      <EmployeeFilterChips chips={chips} onClearAll={clearAll} />
     </section>
   );
 }

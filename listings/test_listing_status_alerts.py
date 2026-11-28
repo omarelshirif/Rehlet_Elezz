@@ -136,7 +136,10 @@ class EndedListingVisibilityTests(APITestCase):
         self.staff = User.objects.create_user(username="s9", password="pw12345678", is_staff=True)
 
     def test_visitors_cannot_see_an_ended_listing(self):
-        self.assertEqual(self.client.get(f"/api/properties/{self.prop.id}/").status_code, 404)
+        # Gone, and said to be: the page offers similar listings instead (410, not a bare 404).
+        response = self.client.get(f"/api/properties/{self.prop.id}/")
+        self.assertEqual((response.status_code, response.data["ended"]), (410, True))
+        self.assertNotIn("title", response.data)
         self.assertEqual(self.client.get("/api/properties/?source=customers").data["count"], 0)
 
     def test_its_matches_are_hidden_unless_someone_worked_on_them(self):

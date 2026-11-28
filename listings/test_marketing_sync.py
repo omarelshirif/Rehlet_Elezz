@@ -127,7 +127,8 @@ class MarketingSyncTests(APITestCase):
             purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
         )
         self.run_sync(owners=[page([self.accepted_entry("a" * 24), self.accepted_entry("d" * 24, phone="0509999999")])], brokers=[page([])])
-        Property.objects.update(image_count=1)
+        # Queued again: a new listing is marked matched as it arrives.
+        Property.objects.update(image_count=1, matched_at=None)
         run_pending_matches()
         request_obj.refresh_from_db()
         self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (0, 2))
@@ -163,7 +164,7 @@ class MarketingSyncTests(APITestCase):
             purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
         )
         self.run_sync(owners=[page([entry("a" * 24, Property.OWNER)])], brokers=[page([])])
-        Property.objects.filter(external_id="a" * 24).update(image_count=1)
+        Property.objects.filter(external_id="a" * 24).update(image_count=1, matched_at=None)
         run_pending_matches()
         request_obj.refresh_from_db()
         self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (1, 0))

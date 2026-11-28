@@ -377,3 +377,17 @@ class LeftoverRowsTests(TestCase):
         self.assertIsNone(street.matched_at)
         self.assertEqual((corrected.district, other_source.district), ("شارع التخصصي", "العليا 2"))
         self.assertIn("حقول فارغة رجعت تتحدث من المصدر: 2 | أحياء صُحّحت: 1 | أحياء أُفرغت: 1", out.getvalue())
+
+
+class PublicPriceSortTests(APITestCase):
+    def test_a_placeholder_price_goes_last_with_the_unpriced_whichever_way_the_sort_runs(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        cheap = listing("7400001", price_display="300,000")
+        dear = listing("7400002", price_display="900,000")
+        placeholder = listing("7400003", price_display="1")
+        unpriced = listing("7400004", price_display="0")
+        ids = lambda sort: [row["id"] for row in self.client.get("/api/properties/", {"source": "all", "sort": sort}).data["results"]]
+        self.assertEqual(ids("price")[:2], [cheap.id, dear.id])
+        self.assertEqual(ids("-price")[:2], [dear.id, cheap.id])
+        self.assertEqual(set(ids("price")[2:]), {placeholder.id, unpriced.id})

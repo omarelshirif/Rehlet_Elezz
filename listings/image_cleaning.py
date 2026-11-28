@@ -23,6 +23,10 @@ from .models import PropertyImage
 logger = logging.getLogger(__name__)
 
 CLEAN, CLEANED, ADVERT = PropertyImage.CLEAN, PropertyImage.CLEANED, PropertyImage.ADVERT
+# What never goes to a customer and is not shown on the site: an advert, and a photo the reader
+# failed on twice. Nobody knows what is written on that one, and an employee can still open
+# it and bring it back.
+NOT_SHARED = frozenset(PropertyImage.NOT_SHOWN)
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 _LETTERS = str.maketrans("أإآىة", "اااية")
@@ -267,12 +271,13 @@ def check_images(images, workers=1):
             paths.append(image.image.path)
         except (ValueError, NotImplementedError) as error:
             raise ReaderUnavailable("the photos are not files on this PC") from error
-    readings = read_photos(paths, workers)
+    readings = _read_again(paths, read_photos(paths, workers))
     adverts_changed = set()
     for image, path, lines in zip(images, paths, readings):
         before = image.clean_status
         image.clean_status = _check_one(image, path, lines)
-        if ADVERT in (before, image.clean_status):
+        # Whatever moves a photo into or out of the hidden ones changes its listing's count of them.
+        if not NOT_SHARED.isdisjoint((before, image.clean_status)):
             adverts_changed.add(image.property_id)
     try:
         PropertyImage.objects.bulk_update(images, ["clean_status", "cleaned_image"])
@@ -284,6 +289,24 @@ def check_images(images, workers=1):
         raise
     recount_advert_photos(adverts_changed)
     return images
+
+
+def _read_again(paths, readings):
+    """One more try, by itself, for each photo the reader couldn't open: a reader that choked
+    once among two hundred photos often reads the same one fine alone. What fails twice is
+    recorded as unreadable, and is then kept out of what is sent (see ready_to_share)."""
+    readings = list(readings)
+    failed = [index for index, lines in enumerate(readings) if lines is None]
+    if not failed:
+        return readings
+    try:
+        retried = read_photos([paths[index] for index in failed])
+    except ReaderUnavailable:
+        return readings
+    if len(retried) == len(failed):
+        for index, lines in zip(failed, retried):
+            readings[index] = lines
+    return readings
 
 
 def _check_one(image, path, lines):
@@ -310,8 +333,8 @@ def _check_one(image, path, lines):
 
 def ready_to_share(images):
     """The photos as they may go to a customer: any not checked yet is checked now, and adverts
-    are left out. When the reader can't run, the unchecked ones go as they are: the customer
-    still gets the listing."""
+    and photos that couldn't be read are left out. When the reader can't run at all, the
+    unchecked ones go as they are: the customer still gets the listing."""
     images = list(images)
     unchecked = [image for image in images if image.clean_status == PropertyImage.UNCHECKED]
     if unchecked and settings.IMAGE_CLEANING_ENABLED:
@@ -319,4 +342,4 @@ def ready_to_share(images):
             check_images(unchecked)
         except ReaderUnavailable as error:
             logger.warning("Photos sent unchecked, the text reader is unavailable: %s", error)
-    return [image for image in images if image.clean_status != ADVERT]
+    return [image for image in images if image.clean_status not in NOT_SHARED]

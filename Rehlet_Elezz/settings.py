@@ -11,9 +11,11 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from datetime import timedelta
+from logging.handlers import RotatingFileHandler
 import sys
 from pathlib import Path
 import os
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -21,7 +23,13 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(BASE_DIR / '.env')
+# The tests take every setting from the defaults written in this file, never from the live
+# .env: a test must not pass or fail by what this PC's file says, nor hold its real keys.
+TESTING = 'test' in sys.argv
+if not TESTING:
+    load_dotenv(BASE_DIR / '.env')
+# Temporary photos folder, no request to a source and no browser window while tests run.
+TEST_RUNNER = 'Rehlet_Elezz.test_runner.PlatformTestRunner'
 
 
 # Quick-start development settings - unsuitable for production
@@ -94,6 +102,7 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    'listings.api.language.ArabicApiMessages',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -102,14 +111,36 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
-CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('FRONTEND_ORIGIN', 'http://localhost:3000').split(',') if o.strip()]
+LOCAL_HOSTS = {'localhost': '127.0.0.1', '127.0.0.1': 'localhost'}
+
+
+def _with_local_twins(origins):
+    """The site on this PC is opened as localhost or as 127.0.0.1 (the address its server
+    binds to), and a browser treats the two as different origins: allowing one allows the
+    other, on the same port."""
+    allowed = list(origins)
+    for origin in origins:
+        parts = urlsplit(origin)
+        twin = LOCAL_HOSTS.get(parts.hostname)
+        if twin:
+            port = f':{parts.port}' if parts.port else ''
+            allowed.append(f'{parts.scheme}://{twin}{port}')
+    return list(dict.fromkeys(allowed))
+
+
+CORS_ALLOWED_ORIGINS = _with_local_twins(
+    [o.strip() for o in os.environ.get('FRONTEND_ORIGIN', 'http://localhost:3000').split(',') if o.strip()]
+)
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
+    # Staff only unless a view says otherwise: a new endpoint that forgets to say who may
+    # call it is closed, not public. Every public and signed-in-visitor view names its own.
     'DEFAULT_PERMISSION_CLASSES': (
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
+        'listings.api.permissions.IsStaff',
     ),
     'DEFAULT_PAGINATION_CLASS': 'listings.api.pagination.NumberedPagination',
     'PAGE_SIZE': 12,
@@ -125,7 +156,7 @@ REST_FRAMEWORK = {
     # $remote_addr) for both Next.js and Django, or visitors can forge it and dodge
     # them. The per-account login limit doesn't depend on this.
     'NUM_PROXIES': 1,
-    'EXCEPTION_HANDLER': 'listings.api.throttles.api_exception_handler',
+    'EXCEPTION_HANDLER': 'listings.api.errors.api_exception_handler',
 }
 
 SIMPLE_JWT = {
@@ -208,7 +239,7 @@ BACKUP_DIR = os.environ.get('BACKUP_DIR') or str(BASE_DIR.parent / 'backups' / '
 BACKUP_INCLUDES_IMAGES = bool(os.environ.get('BACKUP_DIR'))
 
 # How long expensive totals on the employee pages are reused. Off in tests, which check exact numbers.
-COUNT_CACHE_SECONDS = 0 if 'test' in sys.argv else 60
+COUNT_CACHE_SECONDS = 0 if TESTING else 60
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
@@ -219,11 +250,51 @@ if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith('https://')]
 
+
+class SharedRotatingFileHandler(RotatingFileHandler):
+    """A command run by hand writes to the same log as the running platform, and Windows
+    won't rename a file another process has open. The turn-over is then left for a later
+    line: the log grows a little past its size, and the older files keep their places."""
+
+    def doRollover(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        probe = f'{self.baseFilename}.turning'
+        try:
+            os.replace(self.baseFilename, probe)
+        except OSError:
+            return
+        os.replace(probe, self.baseFilename)
+        super().doRollover()
+
+
+# The platform's window starts minimised and is closed with the PC: what went wrong
+# yesterday is read from this file. Tests leave it alone.
+LOG_DIR = BASE_DIR / 'logs'
+LOG_TO_FILE = not TESTING
+if LOG_TO_FILE:
+    LOG_DIR.mkdir(exist_ok=True)
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'handlers': {'console': {'class': 'logging.StreamHandler'}},
-    'root': {'handlers': ['console'], 'level': 'INFO' if not DEBUG else 'WARNING'},
+    'formatters': {
+        'timed': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s', 'datefmt': '%Y-%m-%d %H:%M:%S'},
+    },
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler', 'formatter': 'timed'},
+        **({
+            'file': {
+                '()': SharedRotatingFileHandler, 'formatter': 'timed', 'filename': str(LOG_DIR / 'platform.log'),
+                'maxBytes': 5 * 1024 * 1024, 'backupCount': 5, 'encoding': 'utf-8', 'delay': True,
+            },
+        } if LOG_TO_FILE else {}),
+    },
+    'root': {
+        'handlers': ['console', 'file'] if LOG_TO_FILE else ['console'],
+        'level': 'INFO' if not DEBUG else 'WARNING',
+    },
 }
 
 

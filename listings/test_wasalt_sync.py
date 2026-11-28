@@ -141,7 +141,7 @@ class WasaltSyncTests(TestCase):
         self.assertEqual((rented.purpose, rented.property_type, rented.price_value), ("للإيجار", "شقة", 60000))
         self.assertEqual(Property.objects.count(), 2)
         self.assertEqual(self.photos.call_count, 2)
-        self.assertIn("جديد: 2 | محدّث: 0 | بلا نوع أو غرض واضح: 1", output)
+        self.assertIn("إعلانات وصلت: جديد 2، محدّث 0، بلا نوع أو غرض واضح 1", output)
         self.assertIsNotNone(SyncProgress.objects.get(task="wasalt", city=self.riyadh).checkpoint)
 
     def test_a_saved_listing_enters_matching(self):
@@ -166,7 +166,7 @@ class WasaltSyncTests(TestCase):
         with mock.patch.object(sync_wasalt, "MAX_PAGES", 2):
             asked, output = self.run_sync({(RIYADH_ID, *SALE_HOMES): pages})
         self.assertEqual([entry[3] for entry in asked if entry[1:3] == SALE_HOMES], [1, 2])
-        self.assertIn("أقسام وصلت لحد الصفحات (2): 1", output)
+        self.assertIn("أقسام بلغت حد الصفحات (2) 1", output)
         self.assertIsNotNone(SyncProgress.objects.get(task="wasalt").checkpoint)
 
     def test_only_chosen_cities_the_site_lists_are_pulled_each_with_its_own_checkpoint(self):
@@ -186,7 +186,7 @@ class WasaltSyncTests(TestCase):
         Property.objects.update(district="الملقا", staff_edited_fields=["district"])
         _, output = self.run_sync({(RIYADH_ID, *SALE_HOMES): [[listing(1)]]})
         self.assertEqual(Property.objects.get().district, "الملقا")
-        self.assertIn("جديد: 0 | محدّث: 1", output)
+        self.assertIn("إعلانات وصلت: جديد 0، محدّث 1", output)
 
     def test_a_trial_run_takes_a_few_from_each_list_and_does_not_move_the_checkpoint(self):
         self.run_sync({

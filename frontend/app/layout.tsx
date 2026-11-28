@@ -13,7 +13,8 @@ const plexArabic = IBM_Plex_Sans_Arabic({
 });
 
 export const metadata: Metadata = {
-  title: BRAND_NAME,
+  // A page gives its own name and the brand follows it, so open tabs and history tell pages apart.
+  title: { default: BRAND_NAME, template: `%s | ${BRAND_NAME}` },
   description: "عقارات للبيع والإيجار في مدينة الرياض.",
 };
 

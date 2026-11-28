@@ -18,7 +18,7 @@ KEPT_FOR_NEW_REQUESTS = 10
 
 
 class Command(FillCommand):
-    help = "يسحب أرقام عملاء ديل أب اللي لسه مالهمش رقم، الأحدث أولًا، بما تبقّى من الحد اليومي"
+    help = "يسحب أرقام عملاء ديل أب الذين لا رقم لهم بعد، الأحدث أولًا، بما تبقّى من الحد اليومي"
 
     def add_arguments(self, parser):
         pass

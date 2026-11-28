@@ -7,6 +7,8 @@ export const MATCH_FILTERS = [
   "date_from",
   "date_to",
   "sent",
+  "phone",
+  "active",
   "serious",
   "ours",
   "own",

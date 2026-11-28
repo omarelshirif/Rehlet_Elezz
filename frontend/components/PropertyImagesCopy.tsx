@@ -101,7 +101,7 @@ export default function PropertyImagesCopy({ images, videos = [] }: { images: Pr
                 )}
                 <span
                   aria-hidden
-                  className={`absolute top-1 right-1 flex size-5 items-center justify-center rounded-full border-2 text-[10px] font-bold ${
+                  className={`absolute top-1 start-1 flex size-5 items-center justify-center rounded-full border-2 text-[10px] font-bold ${
                     isChosen ? "border-navy bg-navy text-white" : "border-white bg-white/70 text-transparent"
                   }`}
                 >

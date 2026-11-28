@@ -1,15 +1,14 @@
 import Link from "next/link";
-import Image from "next/image";
 import { employeeListFetch } from "@/lib/api-server";
-import type { Paginated, PropertyFilterChoices, PropertyListItem } from "@/lib/types";
+import type { EmployeePropertyRow, Paginated, PropertyFilterChoices } from "@/lib/types";
+import EmployeePropertyCard from "@/components/EmployeePropertyCard";
+import EmployeePropertyQuality, { pickQuality } from "@/components/EmployeePropertyQuality";
 import PropertyFilters from "@/components/PropertyFilters";
 import { pickPropertyFilters } from "@/lib/property-filters";
 import ListSearch from "@/components/ListSearch";
 import Pagination from "@/components/Pagination";
-import PropertyPrice from "@/components/PropertyPrice";
 import RestoreButton from "@/components/RestoreButton";
 import SortSelect from "@/components/SortSelect";
-import SourceDate from "@/components/SourceDate";
 import { pickPageSize } from "@/lib/list-params";
 
 const SORT_OPTIONS = [
@@ -45,11 +44,14 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
   const assigned = sp.assigned === "me" || sp.assigned === "none" ? sp.assigned : "";
 
   const hidden = sp.hidden === "1";
+  // The filters for tidying the data are about listed rows, not about the deleted ones.
+  const quality = hidden ? {} : pickQuality(sp);
   const sort: string = SORT_OPTIONS.find((option) => option.value === sp.sort)?.value ?? DEFAULT_SORT;
   const pageSize = pickPageSize(sp.page_size, PAGE_SIZES);
   // What every link on the page keeps: the tab, search, filters, sort and page size.
   const keep = {
     ...filters,
+    ...quality,
     type,
     q,
     assigned,
@@ -58,13 +60,13 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
     page_size: pageSize === PAGE_SIZES[0] ? undefined : String(pageSize),
   };
 
-  const query = new URLSearchParams({ ...filters, page: String(page), sort, page_size: String(pageSize) });
+  const query = new URLSearchParams({ ...filters, ...quality, page: String(page), sort, page_size: String(pageSize) });
   if (type) query.set("type", type);
   if (!isAds) query.set("kind", kind);
   if (hidden) query.set("hidden", "1");
   if (q) query.set("q", q);
   if (assigned) query.set("assigned", assigned);
-  const data = await employeeListFetch<Paginated<PropertyListItem> & { filter_options?: PropertyFilterChoices }>(
+  const data = await employeeListFetch<Paginated<EmployeePropertyRow> & { filter_options?: PropertyFilterChoices }>(
     `/employee/properties/?${query.toString()}`,
     page,
     basePath,
@@ -76,7 +78,7 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
       <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
         <div>
           <h1 className="page-title">{title}</h1>
-          <p className="text-slate-500 font-normal">{data.count} عقار</p>
+          <p className="text-slate-500 font-normal">{data.count.toLocaleString("en-US")} عقار</p>
         </div>
         {isAds && (
           <Link
@@ -93,13 +95,13 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
           <>
         <Link
           href="/employee/properties?type=agency"
-          className={`tab ${type === "agency" ? "is-on" : ""}`}
+          className={`tab ${type === "agency" && !hidden ? "is-on" : ""}`}
         >
           عقاراتنا
         </Link>
         <Link
           href="/employee/properties?type=customer"
-          className={`tab ${type === "customer" ? "is-on" : ""}`}
+          className={`tab ${type === "customer" && !hidden ? "is-on" : ""}`}
         >
           عقارات العملاء
         </Link>
@@ -116,21 +118,29 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
           href={`${basePath}?${type ? `type=${type}&` : ""}hidden=1`}
           className={`tab ${hidden ? "is-on" : ""}`}
         >
-          المحذوفة
+          {/* Ours and customers' each have their own deleted list, so the tab says whose. */}
+          {!isAds ? "المحذوفة" : type === "agency" ? "المحذوفة من عقاراتنا" : "المحذوفة من عقارات العملاء"}
         </Link>
       </div>
 
       <ListSearch
-        placeholder="ابحث بالعنوان أو الحي أو رقم الإعلان أو المعلن..."
+        placeholder="ابحث بالعنوان أو الحي أو رقم الإعلان أو رقم الترخيص أو المعلن..."
         q={q}
-        keep={{ ...filters, type, hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
+        keep={{ ...filters, ...quality, type, hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
         assigned={assigned}
       />
       {data.filter_options && (
         <PropertyFilters
           options={data.filter_options}
           values={filters}
-          keep={{ type, q, assigned, hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
+          keep={{ ...quality, type, q, assigned, hidden: keep.hidden, sort: keep.sort, page_size: keep.page_size }}
+        />
+      )}
+      {!hidden && (
+        <EmployeePropertyQuality
+          basePath={basePath}
+          values={quality}
+          keep={{ ...filters, type, q, assigned, sort: keep.sort, page_size: keep.page_size }}
         />
       )}
 
@@ -157,49 +167,7 @@ export default async function EmployeePropertiesList({ kind, title, basePath, se
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-        {!hidden && data.results.map((property) => (
-          <Link
-            key={property.id}
-            href={`/employee/properties/${property.id}`}
-            className="card overflow-hidden hover:shadow-md transition"
-          >
-            <div className="relative w-full aspect-[4/3] bg-slate-200">
-              {property.main_image ? (
-                <Image
-                  src={property.main_image}
-                  alt={property.title}
-                  fill
-                  sizes="(max-width: 768px) 100vw, 25vw"
-                  className="object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500 font-medium">
-                  لا توجد صورة
-                </div>
-              )}
-            </div>
-            <div className="p-4">
-              <h3 className="font-bold text-slate-900 line-clamp-1">
-                {property.title}
-                {property.is_active === false && (
-                  <span className="badge badge-danger py-1 ms-2">
-                    انتهى
-                  </span>
-                )}
-              </h3>
-              <p className="text-sm text-slate-500 font-normal">
-                {[property.district, property.city].filter(Boolean).join(" - ")}
-              </p>
-              <p className="text-xs text-slate-500 font-normal mt-1">
-                تاريخ العرض: <SourceDate date={property.listed_at} addedAt={property.created_at} />
-              </p>
-              <p className="text-navy font-bold mt-2"><PropertyPrice price={property.price_display} period={property.price_period} /></p>
-              {property.listing_kind === "broker" && property.commission_share ? (
-                <p className="text-xs font-bold text-gold-deep mt-1">نسبتنا من السعي {property.commission_share}%</p>
-              ) : null}
-            </div>
-          </Link>
-        ))}
+        {!hidden && data.results.map((property) => <EmployeePropertyCard key={property.id} property={property} />)}
         {data.results.length === 0 && (
           <div className="col-span-full text-center text-slate-500 font-medium py-16">
             لا توجد عقارات

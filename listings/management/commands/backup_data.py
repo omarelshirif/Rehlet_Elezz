@@ -45,8 +45,8 @@ class Command(BaseCommand):
         images = self._copy_images(folder) if settings.BACKUP_INCLUDES_IMAGES else None
 
         size = target.stat().st_size // (1024 * 1024)
-        note = f" و{images} صورة جديدة" if images is not None else ""
-        self.stdout.write(self.style.SUCCESS(f"✅ تم النسخ الاحتياطي: {target.name} ({size} ميجا){note}"))
+        note = f"، ومعها صور جديدة عددها {images}" if images is not None else ""
+        self.stdout.write(self.style.SUCCESS(f"اكتمل النسخ الاحتياطي: {target.name} ({size} ميجابايت){note}"))
 
     def _copy_database(self, source_path, target):
         # A half-written file must never look like a good backup, so it gets its name last.

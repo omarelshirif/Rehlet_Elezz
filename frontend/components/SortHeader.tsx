@@ -30,8 +30,10 @@ export default function SortHeader({
   const active = sort.replace(/^-/, "") === name;
   const descending = active && sort.startsWith("-");
   const next = active ? (descending ? name : `-${name}`) : firstDescending ? `-${name}` : name;
-  // Starting over from page 1, since the old page number means different rows now.
-  const href = hrefWith({ ...keep, sort: next === defaultSort ? undefined : next, page: undefined });
+  // Starting over from page 1, since the old page number means different rows now. With
+  // nothing left to keep the link is a bare "?": an empty one would lead to the address as
+  // it is, sort and all.
+  const href = hrefWith({ ...keep, sort: next === defaultSort ? undefined : next, page: undefined }) || "?";
 
   return (
     <th

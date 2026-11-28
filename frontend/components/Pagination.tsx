@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
-import { hrefWith } from "@/lib/list-params";
+import { queryOf } from "@/lib/list-params";
 import PendingMark, { Spinner } from "@/components/PendingMark";
 
 interface Props {
@@ -61,7 +61,7 @@ export default function Pagination({
   if (!hasNext && !hasPrevious && page === 1 && !offersSizes) return null;
 
   const hrefFor = (targetPage: number) =>
-    pathname + hrefWith({ ...searchParams, page: targetPage > 1 ? String(targetPage) : undefined });
+    pathname + queryOf({ ...searchParams, page: targetPage > 1 ? String(targetPage) : undefined });
 
   const go = (href: string) => startTransition(() => router.push(href));
 
@@ -80,7 +80,7 @@ export default function Pagination({
     const newPage = Math.ceil(firstRow / size);
     go(
       pathname +
-        hrefWith({
+        queryOf({
           ...searchParams,
           page: newPage > 1 ? String(newPage) : undefined,
           page_size: size === pageSizes?.[0] ? undefined : String(size),

@@ -3,6 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { copyMedia, useMediaSelection, type MediaItem } from "@/components/MediaSelection";
+import {
+  alreadySentText,
+  markMatchSent,
+  sendMatchNow,
+  type SendOptions,
+  type SendResult,
+} from "@/components/EmployeeWhatsappSend";
 
 interface Props {
   matchId: number;
@@ -10,42 +17,10 @@ interface Props {
   alreadySent: boolean;
 }
 
-/** Says a match's message went out. False when it couldn't be saved. */
-export async function markMatchSent(matchId: number): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/employee/matches/${matchId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_sent_to_customer: true }),
-      keepalive: true,
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+const SMALL_BUTTON = "flex-1 rounded-lg py-1.5 text-xs font-bold transition disabled:opacity-50";
+const QUIET_BUTTON = "flex-1 rounded-lg border border-line bg-white py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition";
 
-export type SendResult = { ok: true; files: number } | { ok: false; error: string };
-
-/** Sends one match's listing, then these files, from the platform's own WhatsApp window. The
- * server marks the match sent once the message has gone. */
-export async function sendMatchNow(matchId: number, media: MediaItem[]): Promise<SendResult> {
-  try {
-    const res = await fetch(`/api/employee/matches/${matchId}/send-whatsapp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        image_ids: media.filter((item) => item.kind === "image").map((item) => item.id),
-        video_ids: media.filter((item) => item.kind === "video").map((item) => item.id),
-      }),
-    });
-    const data: { files?: number; detail?: string } = await res.json().catch(() => ({}));
-    if (!res.ok) return { ok: false, error: data.detail ?? "تعذر الإرسال." };
-    return { ok: true, files: data.files ?? 0 };
-  } catch {
-    return { ok: false, error: "تعذر الوصول للمنصة." };
-  }
-}
+const filesText = (count: number) => `${count} ${count === 1 ? "ملف" : "ملفات"}`;
 
 /** One press sends this listing and its chosen photos to the customer, without leaving the page.
  * Underneath is the old way: open the chat ready in WhatsApp Web, press send there, then say so
@@ -57,17 +32,22 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
   const [failed, setFailed] = useState(false);
   const [sending, setSending] = useState(false);
   const [direct, setDirect] = useState<SendResult | null>(null);
+  // The text arrived without its photos: the photos alone can still follow it.
+  const [photosOwed, setPhotosOwed] = useState(false);
   const [copied, setCopied] = useState<{ count: number; pasting: boolean } | { error: string } | null>(null);
 
   const chosen = (): MediaItem[] => selection?.items.filter((item) => selection.chosen.has(item.key)) ?? [];
 
-  const sendNow = async () => {
+  const send = async (options: SendOptions = {}) => {
     setSending(true);
     setDirect(null);
-    const result = await sendMatchNow(matchId, chosen());
+    const result = await sendMatchNow(matchId, chosen(), options);
     setDirect(result);
     setSending(false);
-    if (result.ok) router.refresh();
+    if (result.state === "partial") setPhotosOwed(true);
+    if (result.state === "sent") setPhotosOwed(false);
+    // Either way the text went out, and the page should say the match is sent.
+    if (result.state === "sent" || result.state === "partial") router.refresh();
   };
 
   const copyChosen = async () => {
@@ -97,22 +77,73 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
     }
   };
 
+  const stillGoing = direct?.state === "pending";
+
   return (
     <>
       <button
         type="button"
-        disabled={sending}
-        onClick={sendNow}
+        // A send still under way must not be started a second time.
+        disabled={sending || stillGoing}
+        onClick={() => void send()}
         className="text-center bg-emerald-600 text-white rounded-lg py-2 font-bold hover:bg-emerald-700 transition disabled:opacity-50"
       >
-        {sending ? "جاري الإرسال..." : alreadySent ? "إرسال مرة أخرى للعميل" : "إرسال للعميل الآن"}
+        {sending ? "جارِ الإرسال..." : alreadySent ? "إرسال مرة أخرى للعميل" : "إرسال للعميل الآن"}
       </button>
-      {direct?.ok && (
+      {direct?.state === "sent" && (
         <p role="status" className="text-emerald-700 text-xs font-medium">
-          {direct.files ? `تم إرسال الرسالة و${direct.files} ${direct.files === 1 ? "ملف" : "ملفات"}.` : "تم إرسال الرسالة."}
+          {direct.files ? `تم الإرسال مع ${filesText(direct.files)}.` : "تم الإرسال."}
         </p>
       )}
-      {direct && !direct.ok && <p className="text-red-600 text-xs font-medium">{direct.error}</p>}
+      {direct?.state === "already-sent" && (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+          <p className="text-xs font-medium text-slate-700">
+            {alreadySentText(direct)} هل تريد إرساله إلى العميل نفسه مرة أخرى؟
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void send({ again: true })}
+              className={`${SMALL_BUTTON} bg-emerald-600 text-white hover:bg-emerald-700`}
+            >
+              نعم، أرسله مرة أخرى
+            </button>
+            <button type="button" onClick={() => setDirect(null)} className={QUIET_BUTTON}>
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+      {photosOwed && !sending && (
+        <div role="status" className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+          <p className="text-xs font-medium text-slate-700">
+            وصل نص الرسالة إلى العميل ولم تصل الصور. لا ترسل الرسالة كلها من جديد: أرسل الصور وحدها.
+          </p>
+          <button
+            type="button"
+            onClick={() => void send({ photosOnly: true })}
+            className={`${SMALL_BUTTON} bg-emerald-600 text-white hover:bg-emerald-700`}
+          >
+            إرسال الصور فقط
+          </button>
+        </div>
+      )}
+      {stillGoing && (
+        <div role="status" className="flex flex-col gap-2 rounded-lg border border-line bg-slate-50 p-2">
+          <p className="text-xs font-medium text-slate-700">{direct.detail}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setDirect(null);
+              router.refresh();
+            }}
+            className={QUIET_BUTTON}
+          >
+            تحديث الحالة
+          </button>
+        </div>
+      )}
+      {direct?.state === "failed" && <p className="text-red-600 text-xs font-medium">{direct.error}</p>}
       {/* A named window, so every send reuses one WhatsApp Web tab instead of opening another. */}
       <a
         href={href}
@@ -129,15 +160,11 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
             <button
               type="button"
               onClick={confirmSent}
-              className="flex-1 rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
+              className={`${SMALL_BUTTON} bg-emerald-600 text-white hover:bg-emerald-700`}
             >
               تم الإرسال
             </button>
-            <button
-              type="button"
-              onClick={() => setOpened(false)}
-              className="flex-1 rounded-lg border border-line bg-white py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition"
-            >
+            <button type="button" onClick={() => setOpened(false)} className={QUIET_BUTTON}>
               لم أرسل
             </button>
           </div>
@@ -146,8 +173,8 @@ export default function WhatsappSendButton({ matchId, href, alreadySent }: Props
       {copied && "count" in copied && (
         <p role="status" className="text-emerald-700 text-xs font-medium">
           {copied.pasting
-            ? `تم نسخ ${copied.count} ${copied.count === 1 ? "ملف" : "ملفات"}، وهيتلصقوا في واتساب لوحدهم بعد ثواني. خليك على شاشة واتساب، ولو ماتلصقوش اضغط Ctrl+V`
-            : `تم نسخ ${copied.count} ${copied.count === 1 ? "ملف" : "ملفات"}. الصقها في المحادثة بـ Ctrl+V`}
+            ? `تم نسخ ${filesText(copied.count)}، وستُلصق في واتساب تلقائيًا بعد ثوانٍ. ابقَ على شاشة واتساب، وإن لم تُلصق فاضغط Ctrl+V`
+            : `تم نسخ ${filesText(copied.count)}. الصقها في المحادثة بـ Ctrl+V`}
         </p>
       )}
       {copied && "error" in copied && <p className="text-red-600 text-xs font-medium">{copied.error}</p>}

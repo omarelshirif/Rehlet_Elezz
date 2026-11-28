@@ -9,6 +9,7 @@ from datetime import timedelta
 from io import StringIO
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import override_settings
 from django.utils import timezone
 
@@ -231,7 +232,7 @@ class HourlyPassTests(TestCase):
         self.assertEqual([call.args[0] for call in asked.call_args_list], ["23", "24", "22", "21"])
         self.assertEqual(Customer.objects.get(pk=today.customer_id).phone, "+966562354841")
         self.assertEqual(Customer.objects.get(pk=matched_old.customer_id).phone, "+966562354844")
-        self.assertIn("أرقام حراج: 4", output)
+        self.assertIn("أرقام حراج: سُحب 4", output)
 
     def test_listings_are_left_to_their_button(self):
         ours = self._request("site-1", phone="0500000001")
@@ -275,9 +276,10 @@ class HourlyPassTests(TestCase):
     def test_a_signed_out_window_ends_the_pass_at_once(self):
         for post in ("haraj-21", "haraj-22"):
             self._request(post)
-        output, asked = self._run(side_effect=NotSignedIn(haraj_web.SIGN_IN_FIRST))
+        # A pass that had to stop shows as failed on the sync page, with the reason.
+        with mock.patch.object(haraj_phones, "contact_number", side_effect=NotSignedIn(haraj_web.SIGN_IN_FIRST)) as asked,                 self.assertRaisesMessage(CommandError, "غير مسجّلة"):
+            call_command("pull_haraj_phones", stdout=StringIO())
         self.assertEqual(asked.call_count, 1)
-        self.assertIn("غير مسجّلة", output)
         self.assertEqual(HarajContactPress.objects.count(), 0)
 
     @override_settings(HARAJ_PULL_PHONES=False)

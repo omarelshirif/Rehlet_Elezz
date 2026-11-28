@@ -286,15 +286,16 @@ class RentTests(TestCase):
             self.assertEqual(market_prices.yearly_rent(price, period), yearly, (price, period))
 
     def test_a_flat_for_rent_beside_the_flats_for_rent_in_its_district(self):
-        self.flats("40,000", "40,000", "40,000", "40,000")
+        self.flats("40,000", "40,000", "40,000", "40,000", "40,000")
         dear = self.flats("3,500", rent_period="monthly")[0]          # 42,000 a year
         self.flats("900,000")                                         # far from the rest
         listing(price="90,000", purpose="للإيجار", property_type="فيلا")
         listing(price="1,800,000", area=300, property_type="شقة")     # for sale
         market_prices.forget()
+        # Beside the five others: the flat itself is no part of what it is measured by.
         self.assertEqual(market_for(dear), {
-            "basis": "listings", "measure": "year", "average": 40400, "asking": 42000, "difference": 4,
-            "verdict": "near", "deals": 5, "period": "", "district": "الياسمين", "kind": "الشقق",
+            "basis": "listings", "measure": "year", "average": 40000, "asking": 42000, "difference": 5,
+            "verdict": "near", "deals": 5, "period": "", "district": "الياسمين", "kind": "الشقق بكل مساحاتها",
         })
         self.assertEqual(market_for(self.flats("60,000")[0])["verdict"], "above")
         market_prices.forget()
@@ -350,13 +351,13 @@ class RentContractsTests(TestCase):
         self.assertEqual(market_for(self.flat("60,000")), {
             "basis": "contracts", "measure": "year", "average": 47400, "asking": 60000, "difference": 27,
             "verdict": "above", "deals": 900, "period": "السنة المنتهية في أكتوبر 2026", "district": "الياسمين",
-            "kind": "الشقق",
+            "kind": "الشقق بكل مساحاتها",
         })
         self.assertEqual(market_for(self.flat("4,000", rent_period="monthly", district_name="حي الياسمين"))["verdict"], "near")
 
     def test_too_few_contracts_fall_back_on_the_listings(self):
         contracts(count=market_prices.MIN_DEALS - 1, average=90000)
-        asked = [self.flat("40,000") for _ in range(5)]
+        asked = [self.flat("40,000") for _ in range(6)]     # the one judged and five to judge it by
         market_prices.forget()
         self.assertEqual((market_for(asked[0])["basis"], market_for(asked[0])["average"]), ("listings", 40000))
 

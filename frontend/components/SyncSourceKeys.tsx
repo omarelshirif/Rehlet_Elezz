@@ -35,6 +35,10 @@ const LOOKS = {
   none: { text: "غير محفوظ", dot: "bg-slate-300", word: "text-slate-500", edge: "border-s-slate-200" },
 } as const;
 
+// How Django's description of a key opens when no pull reads it (listings/source_keys.py).
+// Such a source gets a line of information instead of a box asking for a key nothing uses.
+const UNUSED = "غير مستخدم";
+
 function errorDetail(value: unknown): string {
   if (typeof value === "object" && value !== null && "detail" in value && typeof value.detail === "string") {
     return value.detail;
@@ -58,7 +62,10 @@ function KeyRow({ sourceKey, onChanged }: { sourceKey: SourceKeyStatus; onChange
   const [busy, setBusy] = useState<Busy>({ kind: "idle" });
   const [showSteps, setShowSteps] = useState(false);
   const state = standing(sourceKey);
-  const steps = HOW_TO[sourceKey.source];
+  const unused = sourceKey.use.startsWith(UNUSED);
+  // Unused and none saved: the row only informs, with no state, dates or box to fill.
+  const nothingToShow = unused && !sourceKey.origin;
+  const steps = unused ? undefined : HOW_TO[sourceKey.source];
   const expires = sourceKey.expires_at ? exactTime(sourceKey.expires_at) : "غير معروف";
   const updated = sourceKey.origin === "page" ? exactTime(sourceKey.saved_at) : "";
 
@@ -83,8 +90,23 @@ function KeyRow({ sourceKey, onChanged }: { sourceKey: SourceKeyStatus; onChange
     }
   };
 
+  // A key nothing reads: nothing to paste, only a key saved earlier to take away.
+  const unusedControls =
+    sourceKey.origin === "page" ? (
+      <button
+        type="button"
+        onClick={() => void send("DELETE")}
+        disabled={busy.kind === "working"}
+        className="rounded-lg px-2.5 py-1.5 text-sm font-medium whitespace-nowrap text-red-600 hover:bg-red-50 disabled:opacity-50"
+      >
+        حذف المفتاح المحفوظ
+      </button>
+    ) : (
+      <span className="text-sm text-slate-500">لا يحتاج مفتاحًا</span>
+    );
+
   // Shown in the row on wide screens and on a line of its own under it on narrow ones.
-  const controls = (
+  const controls = unused ? unusedControls : (
     <form
       className="flex flex-wrap items-center gap-2"
       onSubmit={(event) => {
@@ -129,7 +151,7 @@ function KeyRow({ sourceKey, onChanged }: { sourceKey: SourceKeyStatus; onChange
         <td className={`border-s-[3px] ${state.look.edge} px-3 py-3 sm:px-4`}>
           <span className="font-bold text-navy">{sourceKey.label}</span>
           <p className="mt-1 text-xs text-slate-500">{sourceKey.use}.</p>
-          <p className="mt-1 text-xs text-slate-500 sm:hidden">ينتهي في: {expires}</p>
+          {!nothingToShow && <p className="mt-1 text-xs text-slate-500 sm:hidden">ينتهي في: {expires}</p>}
           {steps && (
             <button
               type="button"
@@ -145,14 +167,18 @@ function KeyRow({ sourceKey, onChanged }: { sourceKey: SourceKeyStatus; onChange
         <td className="px-2 py-3 sm:px-3">
           <span className={`flex items-center gap-2 text-sm font-bold whitespace-nowrap ${state.look.word}`}>
             <span className={`h-2 w-2 rounded-full ${state.look.dot}`} aria-hidden="true" />
-            {state.text}
+            {nothingToShow ? "غير مطلوب" : state.text}
           </span>
-          {state.note && <span className="mt-0.5 block ps-4 text-xs text-slate-500">{state.note}</span>}
+          {state.note && !unused && <span className="mt-0.5 block ps-4 text-xs text-slate-500">{state.note}</span>}
         </td>
 
-        <td className="hidden px-3 py-3 text-sm whitespace-nowrap text-slate-600 sm:table-cell">{expires}</td>
+        <td className="hidden px-3 py-3 text-sm whitespace-nowrap text-slate-600 sm:table-cell">
+          {nothingToShow ? "—" : expires}
+        </td>
 
-        <td className="hidden px-3 py-3 text-sm whitespace-nowrap text-slate-600 lg:table-cell">{updated || "لم يُحفظ هنا"}</td>
+        <td className="hidden px-3 py-3 text-sm whitespace-nowrap text-slate-600 lg:table-cell">
+          {nothingToShow ? "—" : updated || "لم يُحفظ هنا"}
+        </td>
 
         <td className="hidden px-4 py-3 md:table-cell">{controls}</td>
       </tr>

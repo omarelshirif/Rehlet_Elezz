@@ -23,7 +23,9 @@ from django.utils import timezone
 
 from listings.models import Property, PropertyImage, SyncProgress
 from listings.sync_city import WASALT, progress_for, selected_cities
-from listings.sync_runner import describe_item_errors, error_kind, recent_cutoff
+from listings.sync_runner import (
+    checkpoint_may_move, error_kind, failed_part, price_change_note, recent_cutoff, result_line, save_synced,
+)
 from listings.wasalt import (
     EXTERNAL_ID_PREFIX, SITE, USER_AGENT, city_id, listing_fields, page_listings, photo_urls, site_city_id, updated_at,
 )
@@ -61,6 +63,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.limit = options.get("limit")
         self.item_errors = Counter()
+        self.failed_ids = set()
         totals = Counter()
         cities = selected_cities(WASALT)
         if not cities:
@@ -73,19 +76,19 @@ class Command(BaseCommand):
                 if self.failure:
                     break
 
-        summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
-        if totals["unclear"]:
-            summary += f" | بلا نوع أو غرض واضح: {totals['unclear']}"
-        if totals["capped"]:
-            summary += f" | أقسام وصلت لحد الصفحات ({MAX_PAGES}): {totals['capped']}"
-        if self.item_errors:
-            summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
+        summary = result_line(
+            "إعلانات وصلت", f"جديد {totals['saved']}", f"محدّث {totals['updated']}",
+            totals["unclear"] and f"بلا نوع أو غرض واضح {totals['unclear']}",
+            totals["capped"] and f"أقسام بلغت حد الصفحات ({MAX_PAGES}) {totals['capped']}",
+            failed_part(self.item_errors),
+        )
         if self.failure:
             raise CommandError(f"{self.failure} | {summary}")
-        self.stdout.write(self.style.SUCCESS(f"🎉 اكتملت مزامنة وصلت: {summary}"))
+        self.stdout.write(self.style.SUCCESS(summary))
 
     def _sync_city(self, client, city, totals):
-        """One city's lists. Its checkpoint moves only when every list was read and saved."""
+        """One city's lists. Its checkpoint moves only when every list was read and saved, or
+        when the only listings that failed are ones that fail cycle after cycle."""
         self.city = city
         self.site_city = city_id(city.name)
         started = timezone.now()
@@ -93,13 +96,16 @@ class Command(BaseCommand):
         cutoff = recent_cutoff(progress, started)
         self.stdout.write(f"📍 السحب من مدينة: {city.name}")
         errors_before = sum(self.item_errors.values())
+        self.failed_ids = set()
 
         for number, (purpose, kind) in enumerate(LISTS):
             if number:
                 time.sleep(random.uniform(5.0, 9.0))
             if not self._read_list(client, purpose, kind, cutoff, totals):
                 return
-        if self.limit is None and sum(self.item_errors.values()) == errors_before:
+        if self.limit is not None:
+            return
+        if checkpoint_may_move(TASK, city, self.failed_ids, sum(self.item_errors.values()) - errors_before):
             SyncProgress.objects.filter(pk=progress.pk).update(checkpoint=started)
 
     def _read_list(self, client, purpose, kind, cutoff, totals):
@@ -121,7 +127,7 @@ class Command(BaseCommand):
             here = [item for item in listings if site_city_id(item) == self.site_city]
             # Without the city the whole kingdom would be read, so stop rather than go on.
             if not here:
-                self.failure = f"الموقع رجّع إعلانات خارج {self.city.name}، فلتر المدينة لا يعمل"
+                self.failure = f"أعاد الموقع إعلانات من خارج {self.city.name}، فلتر المدينة لا يعمل"
                 return False
             dates = [updated_at(item) for item in here]
 
@@ -140,6 +146,7 @@ class Command(BaseCommand):
                 except Exception as error:  # One bad listing mustn't stop the rest.
                     self.stdout.write(self.style.ERROR(f"   ❌ {item.get('id')}: {error}"))
                     self.item_errors[error_kind(error)] += 1
+                    self.failed_ids.add(item.get("id"))
                 taken += 1
                 if self.limit is not None and taken >= self.limit:
                     self.stdout.write(f"🎯 {name}: وصلنا للحد المطلوب ({self.limit}).")
@@ -194,19 +201,17 @@ class Command(BaseCommand):
 
     def _save(self, client, item, fields):
         external_id = f"{EXTERNAL_ID_PREFIX}{item['id']}"
-        rows = Property.objects.filter(external_id=external_id)
-        # What an employee corrected by hand stays as they left it.
-        edited = rows.values_list("staff_edited_fields", flat=True).first() or []
         # Seen now, so the daily source check asks about the ones seen longest ago first.
+        # Beyond that stamp only what differs from the stored row is written, and what an
+        # employee corrected stays.
         fields = {**fields, "source_checked_at": timezone.now()}
-        prop, created = Property.objects.update_or_create(
-            external_id=external_id,
-            defaults={name: value for name, value in fields.items() if name not in edited},
-            create_defaults=fields,
-        )
+        saved = save_synced(Property, {"external_id": external_id}, fields)
+        prop = saved.row
+        if "price_display" in saved.changed:
+            self.stdout.write(price_change_note(saved))
         if "images" not in prop.staff_edited_fields and not prop.images.exists():
             self._download_photos(client, prop, item)
-        return created
+        return saved.created
 
     def _download_photos(self, client, prop, item):
         for number, url in enumerate(photo_urls(item)[:MAX_PHOTOS], start=1):

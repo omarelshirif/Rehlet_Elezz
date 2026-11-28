@@ -20,3 +20,8 @@ db-*.sqlite3
 haraj-profile/
 whatsapp-profile/
 *.log
+# A log that grew past its size starts again, and the one before it is kept as ".1"
+*.log.*
+logs/
+# The site's build in use, kept aside while a new one is made (frontend/start-website.bat)
+.website-previous-build/

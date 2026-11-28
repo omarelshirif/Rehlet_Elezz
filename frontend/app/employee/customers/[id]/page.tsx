@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { employeeFetch, ApiServerError } from "@/lib/api-server";
@@ -7,43 +9,40 @@ import CustomerIdentityBadge from "@/components/CustomerIdentity";
 import CustomerNameEditor from "@/components/CustomerNameEditor";
 import CustomerPhoneEditor from "@/components/CustomerPhoneEditor";
 import { phoneSourceOf } from "@/lib/phone-source";
+import { Empty, Fact, phoneOriginText, Section } from "@/components/CustomerFileParts";
 import CustomerRequestsTable from "@/components/CustomerRequestsTable";
 import PropertyPrice from "@/components/PropertyPrice";
 import SourceDate, { formatDate } from "@/components/SourceDate";
 
 export const dynamic = "force-dynamic";
 
-function Section({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
-  return (
-    <section className="mb-8">
-      <h2 className="text-xl font-bold text-navy mb-3">
-        {title} <span className="text-slate-500 font-medium">({count})</span>
-      </h2>
-      <div className="card overflow-x-auto">{children}</div>
-    </section>
-  );
+// A broker's file can hold thousands of rows: each section opens on its first ones.
+const ROWS_AT_FIRST = 50;
+
+// Asked once per page view, though both the tab's title and the page read it.
+const loadCustomer = cache((id: string) => employeeFetch<CustomerFile>(`/employee/customers/${id}/`));
+
+type PageProps = { params: Promise<{ id: string }>; searchParams: Promise<{ all?: string }> };
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { id } = await params;
+  try {
+    return { title: /^\d+$/.test(id) ? (await loadCustomer(id)).name || "عميل" : "عميل" };
+  } catch {
+    // The page itself answers a missing customer or an ended session.
+    return { title: "عميل" };
+  }
 }
 
-function Empty({ text }: { text: string }) {
-  return <p className="p-6 text-center text-slate-500 font-medium">{text}</p>;
-}
-
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt className="text-xs font-medium text-slate-500 mb-1">{label}</dt>
-      <dd className="font-medium text-slate-800">{children}</dd>
-    </div>
-  );
-}
-
-export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerPage({ params, searchParams }: PageProps) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
+  const limit = (await searchParams).all === "1" ? Infinity : ROWS_AT_FIRST;
+  const allHref = `/employee/customers/${id}?all=1`;
 
   let customer: CustomerFile;
   try {
-    customer = await employeeFetch<CustomerFile>(`/employee/customers/${id}/`);
+    customer = await loadCustomer(id);
   } catch (err) {
     if (err instanceof ApiServerError && err.status === 404) notFound();
     throw err;
@@ -64,6 +63,10 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
     ...customer.offered_properties.map((property) => ({ property, role: "عرضه كمالك" })),
     ...customer.purchased_properties.map((property) => ({ property, role: "اشتراه / استأجره" })),
   ];
+  const requests = customer.requests.slice(0, limit);
+  const shownProperties = properties.slice(0, limit);
+  const sentMatches = customer.sent_matches.slice(0, limit);
+  const inquiries = customer.inquiries.slice(0, limit);
   const stats = [
     { label: "كل الطلبات", value: counts.requests },
     { label: "طلبات سارية", value: counts.active_requests },
@@ -123,13 +126,15 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               pullSource={phoneSourceOf(pullFrom?.link)}
             />
           </Fact>
-          <Fact label="متى وصل الرقم">
-            {customer.phone_pulled_at
-              ? `سُحب من ${sourceName} ${formatDate(customer.phone_pulled_at)}`
-              : customer.phone
-                ? "أُدخل يدويًا أو من العميل نفسه"
-                : "لم يُسحب بعد"}
-          </Fact>
+          <Fact label="متى وصل الرقم">{phoneOriginText(customer, sourceName)}</Fact>
+          {customer.same_as && (
+            <Fact label="الشخص نفسه بحساب آخر">
+              <Link href={`/employee/customers/${customer.same_as.id}`} className="text-navy underline" dir="auto">
+                {customer.same_as.name}
+              </Link>
+              <span className="block text-xs font-normal text-slate-500">الرقم المعروض هنا مسجل في ذلك الملف</span>
+            </Fact>
+          )}
           <Fact label="البريد الإلكتروني">{customer.email || "—"}</Fact>
           <Fact label="أُضيف للمنصة">{customer.created_at ? formatDate(customer.created_at) : "قبل بدء التسجيل"}</Fact>
           <Fact label="آخر نشاط">{customer.last_activity_at ? formatDate(customer.last_activity_at) : "—"}</Fact>
@@ -169,15 +174,15 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         ))}
       </div>
 
-      <Section title="الطلبات" count={counts.requests}>
-        {customer.requests.length > 0 ? (
-          <CustomerRequestsTable requests={customer.requests} />
+      <Section title="الطلبات" count={customer.requests.length} shown={requests.length} allHref={allHref}>
+        {requests.length > 0 ? (
+          <CustomerRequestsTable requests={requests} backTo={`/employee/customers/${id}`} />
         ) : (
           <Empty text="لا توجد طلبات لهذا العميل" />
         )}
       </Section>
 
-      <Section title="العروض (عقارات العميل)" count={properties.length}>
+      <Section title="العروض (عقارات العميل)" count={properties.length} shown={shownProperties.length} allHref={allHref}>
         {properties.length > 0 ? (
           <table className="w-full text-sm">
             <thead>
@@ -191,7 +196,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               </tr>
             </thead>
             <tbody>
-              {properties.map(({ property, role }) => (
+              {shownProperties.map(({ property, role }) => (
                 <tr key={`${role}-${property.id}`} className="border-t border-line">
                   <td className="p-4">
                     <Link href={`/employee/properties/${property.id}`} className="text-navy font-medium underline">
@@ -222,20 +227,25 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         )}
       </Section>
 
-      <Section title="ما أُرسل له من عقارات" count={counts.sent_matches}>
+      <Section
+        title="ما أُرسل له من عقارات"
+        count={customer.sent_matches.length}
+        shown={sentMatches.length}
+        allHref={allHref}
+      >
         {customer.sent_matches.length > 0 ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="table-head">
                 <th className="p-4">العقار</th>
                 <th className="p-4">للطلب</th>
-                <th className="p-4">التطابق</th>
+                <th className="p-4">التوافق</th>
                 <th className="p-4">تاريخ الإرسال</th>
                 <th className="p-4">أرسله</th>
               </tr>
             </thead>
             <tbody>
-              {customer.sent_matches.map((match) => (
+              {sentMatches.map((match) => (
                 <tr key={match.id} className="border-t border-line">
                   <td className="p-4">
                     <Link href={`/employee/properties/${match.property}`} className="text-navy font-medium underline">
@@ -262,7 +272,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         )}
       </Section>
 
-      <Section title="الاستفسارات" count={counts.inquiries}>
+      <Section title="الاستفسارات" count={customer.inquiries.length} shown={inquiries.length} allHref={allHref}>
         {customer.inquiries.length > 0 ? (
           <table className="w-full text-sm">
             <thead>
@@ -274,7 +284,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               </tr>
             </thead>
             <tbody>
-              {customer.inquiries.map((inquiry) => (
+              {inquiries.map((inquiry) => (
                 <tr key={inquiry.id} className="border-t border-line align-top">
                   <td className="p-4">
                     <Link href={`/employee/properties/${inquiry.property}`} className="text-navy font-medium underline">

@@ -81,8 +81,8 @@ class PropertyRequestPublicAPITests(APITestCase):
         self.assertEqual(Customer.objects.filter(phone='+966511111111').count(), 1)
         self.assertEqual(PropertyRequest.objects.filter(customer__phone='+966511111111').count(), 1)
 
-        # second submission with same phone should not create a duplicate customer
-        payload['customer_name'] = 'Different Name'
+        # another request from the same phone should not create a duplicate customer
+        payload.update(customer_name='Different Name', district='الروضة')
         resp2 = self.client.post('/api/property-requests/', payload, format='json')
         self.assertEqual(resp2.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Customer.objects.filter(phone='+966511111111').count(), 1)

@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useDialogFocus } from "@/components/useDialogFocus";
+
+// The panel's width from sm up (w-80), with a little air beside it.
+const PANEL_ROOM_PX = 320 + 16;
 
 interface Props {
   label: string;
@@ -13,6 +17,7 @@ interface Props {
 /** A filter button that opens a small panel under it, the way shopping sites do. */
 export default function FilterMenu({ label, summary, children }: Props) {
   const [open, setOpen] = useState(false);
+  const [fromEnd, setFromEnd] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,12 +38,22 @@ export default function FilterMenu({ label, summary, children }: Props) {
 
   const active = Boolean(summary);
 
+  const toggle = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    // The panel hangs from the button's starting edge and reaches toward the row's end. A
+    // button near the end of its row has no room for that, and the panel would leave the
+    // screen: there it hangs from the button's other edge.
+    const button = event.currentTarget.getBoundingClientRect();
+    const rightToLeft = getComputedStyle(event.currentTarget).direction === "rtl";
+    setFromEnd((rightToLeft ? button.right : window.innerWidth - button.left) < PANEL_ROOM_PX);
+    setOpen((now) => !now);
+  };
+
   return (
     <div ref={box} className="relative">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((now) => !now)}
+        onClick={toggle}
         className={`chip ${active ? "is-on" : ""}`}
       >
         {label}
@@ -55,16 +70,35 @@ export default function FilterMenu({ label, summary, children }: Props) {
         <>
           {/* On phones the panel is a sheet from the bottom, over the page and the side menu. */}
           <div aria-hidden onClick={() => setOpen(false)} className="fixed inset-0 z-50 bg-navy/30 sm:hidden" />
-          <div
-            role="dialog"
-            aria-label={label}
-            className="z-50 border border-line bg-white p-4 shadow-xl max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[80vh] max-sm:overflow-y-auto max-sm:rounded-t-2xl max-sm:pb-6 sm:absolute sm:start-0 sm:top-full sm:mt-2 sm:w-80 sm:rounded-xl"
-          >
-            <p className="mb-3 text-base font-bold text-navy sm:hidden">{label}</p>
+          <MenuPanel label={label} fromEnd={fromEnd}>
             {children(() => setOpen(false))}
-          </div>
+          </MenuPanel>
         </>
       )}
+    </div>
+  );
+}
+
+/** The open panel. Its own component so the keyboard's share (see useDialogFocus) starts when
+ * it opens and ends when it shuts. */
+function MenuPanel({ label, fromEnd, children }: { label: string; fromEnd: boolean; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useDialogFocus(panel);
+
+  return (
+    <div
+      ref={panel}
+      role="dialog"
+      aria-label={label}
+      // Takes the focus itself: several panels open on a search box, and focusing that would
+      // raise a phone's keyboard over the sheet.
+      tabIndex={-1}
+      className={`z-50 border border-line bg-white p-4 shadow-xl outline-none max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[80vh] max-sm:overflow-y-auto max-sm:rounded-t-2xl max-sm:pb-6 sm:absolute sm:top-full sm:mt-2 sm:w-80 sm:rounded-xl ${
+        fromEnd ? "sm:end-0" : "sm:start-0"
+      }`}
+    >
+      <p className="mb-3 text-base font-bold text-navy sm:hidden">{label}</p>
+      {children}
     </div>
   );
 }

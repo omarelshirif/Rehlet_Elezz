@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import ImageLightbox from "@/components/ImageLightbox";
+import ImageLightbox, { useSwipe } from "@/components/ImageLightbox";
 import type { PropertyImage, PropertyVideo } from "@/lib/types";
 
 export default function ImageGallery({
@@ -17,8 +17,10 @@ export default function ImageGallery({
 }) {
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
+  const swipe = useSwipe((by) => setActive((current) => (current + by + images.length) % images.length));
+  const shown = images[active];
 
-  if (images.length === 0) {
+  if (!shown) {
     // The videos are shown under this: they stand in for the photos.
     if (videos?.length) return null;
     return (
@@ -33,16 +35,19 @@ export default function ImageGallery({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="عرض الصورة كاملة"
+        {...swipe}
+        aria-label={`عرض الصورة ${active + 1} من ${images.length} كاملة`}
         className="relative block w-full aspect-[16/10] rounded-xl overflow-hidden bg-slate-200 cursor-zoom-in"
       >
         <Image
-          src={images[active].url}
+          src={shown.url}
           alt={title}
           fill
           sizes="(max-width: 1024px) 100vw, 66vw"
           className="object-cover"
-          priority
+          // The listing's first photo is the largest thing on the page, so it starts loading
+          // with the page. The others are fetched when asked for.
+          preload={active === 0}
         />
       </button>
       {/* A new one each time it opens, so it starts at the photo that was clicked. */}
@@ -54,11 +59,14 @@ export default function ImageGallery({
               key={img.id}
               type="button"
               onClick={() => setActive(idx)}
+              aria-label={`الصورة ${idx + 1} من ${images.length}`}
+              aria-current={idx === active ? "true" : undefined}
               className={`relative shrink-0 w-24 h-20 rounded-lg overflow-hidden border-2 transition ${
                 idx === active ? "border-gold" : "border-transparent opacity-70"
               }`}
             >
-              <Image src={img.url} alt={`${title} ${idx + 1}`} fill className="object-cover" sizes="96px" />
+              {/* The button carries the name; the picture would only repeat it. */}
+              <Image src={img.url} alt="" fill className="object-cover" sizes="96px" />
             </button>
           ))}
         </div>

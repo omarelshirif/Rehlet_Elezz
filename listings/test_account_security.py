@@ -1,4 +1,6 @@
 import io
+import shutil
+import tempfile
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -64,7 +66,17 @@ def image_file(name="a.jpg", fmt="JPEG", size=(5, 5)):
     return SimpleUploadedFile(name, buffer.getvalue(), content_type=f"image/{fmt.lower()}")
 
 
+# The accepted photos are really saved: into a folder of the test's own, never the live one.
+MEDIA = tempfile.mkdtemp()
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
 class UploadLimitTests(APITestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA, ignore_errors=True)
+
     def setUp(self):
         self.client.force_authenticate(User.objects.create_user(username="s12", password="pw12345678", is_staff=True))
 

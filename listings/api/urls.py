@@ -57,6 +57,7 @@ urlpatterns = [
     path('employee/matches/', views.EmployeeSmartMatchesAPIView.as_view(), name='api_employee_smart_matches'),
     path('employee/matches/<int:pk>/', views.EmployeeMatchStatusAPIView.as_view(), name='api_employee_match_status'),
     path('employee/matches/<int:pk>/send-whatsapp/', views.EmployeeMatchSendWhatsappAPIView.as_view(), name='api_employee_match_send_whatsapp'),
+    path('employee/whatsapp/status/', views.WhatsappStatusAPIView.as_view(), name='api_employee_whatsapp_status'),
     path('employee/valuation/reference/', views.ValuationReferenceAPIView.as_view(), name='api_employee_valuation_reference'),
     path('employee/sync/status/', views.SyncStatusAPIView.as_view(), name='api_employee_sync_status'),
     path('employee/sync/cities/', views.SyncCitiesAPIView.as_view(), name='api_employee_sync_cities'),

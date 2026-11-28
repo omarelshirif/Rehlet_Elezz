@@ -1,42 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { setAuthCookies, DjangoAuthPayload } from "@/lib/auth-cookies";
-
-const API_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:8000/api";
+import type { DjangoAuthPayload } from "@/lib/auth-cookies";
+import { postToDjango, serviceUnavailable, signedInResponse } from "../../_lib/auth";
+import { badRequest, isText, readJsonObject } from "../../_lib/validate";
 
 export async function POST(req: NextRequest) {
-  let body: { username?: string; password?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ detail: "بيانات غير صالحة" }, { status: 400 });
+  const body = await readJsonObject(req);
+  if (!body || !isText(body.username) || !isText(body.password)) {
+    return badRequest("أدخل اسم المستخدم وكلمة المرور.");
   }
 
-  const clientIp = req.headers.get("x-forwarded-for");
-  const djangoRes = await fetch(`${API_BASE_URL}/auth/login/`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      // Django sees this server as the caller, so pass on who's really asking:
-      // its rate limit would otherwise count all visitors as one.
-      ...(clientIp ? { "X-Forwarded-For": clientIp } : {}),
-    },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
+  const djangoRes = await postToDjango(req, "/auth/login/", { username: body.username, password: body.password });
+  // A failure of the service is not a refusal of the password, and must not read as one.
+  if (!djangoRes || djangoRes.status >= 500) return serviceUnavailable();
 
   if (!djangoRes.ok) {
-    const data = await djangoRes.json().catch(() => ({}));
+    // Django words its refusals (wrong password, too many tries) in Arabic.
+    const data: { detail?: unknown } = await djangoRes.json().catch(() => ({}));
     return NextResponse.json(
-      { detail: data.detail || "اسم المستخدم أو كلمة المرور غير صحيحة" },
+      { detail: typeof data.detail === "string" ? data.detail : "اسم المستخدم أو كلمة المرور غير صحيحة" },
       { status: djangoRes.status }
     );
   }
 
-  const data = (await djangoRes.json()) as DjangoAuthPayload;
-  const res = NextResponse.json({
-    username: data.username,
-    is_staff: data.is_staff,
-  });
-  setAuthCookies(res, data);
-  return res;
+  return signedInResponse((await djangoRes.json()) as DjangoAuthPayload);
 }

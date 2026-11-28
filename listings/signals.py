@@ -36,7 +36,7 @@ def _refresh_requests_matched_to(property_id):
     refresh_requests_matched_to([property_id])
 
 
-# A listing with no photo to show: it has none, or all it has were hidden as adverts.
+# A listing with no photo to show: it has none, or all it has are hidden (PropertyImage.NOT_SHOWN).
 NONE_TO_SHOW = Q(image_count=F("advert_image_count"))
 
 
@@ -49,7 +49,7 @@ def count_added_image(sender, instance, created, raw=False, **kwargs):
         _refresh_requests_matched_to(instance.property_id)
     else:
         listing.update(image_count=F("image_count") + 1)
-    if instance.clean_status == PropertyImage.ADVERT:
+    if instance.clean_status in PropertyImage.NOT_SHOWN:
         recount_advert_photos([instance.property_id])
 
 
@@ -57,7 +57,7 @@ def count_added_image(sender, instance, created, raw=False, **kwargs):
 def count_removed_image(sender, instance, **kwargs):
     listing = Property.objects.filter(pk=instance.property_id)
     listing.filter(image_count__gt=0).update(image_count=F("image_count") - 1)
-    if instance.clean_status == PropertyImage.ADVERT:
+    if instance.clean_status in PropertyImage.NOT_SHOWN:
         recount_advert_photos([instance.property_id])
     elif listing.filter(NONE_TO_SHOW).exists():
         _refresh_requests_matched_to(instance.property_id)

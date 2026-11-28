@@ -172,12 +172,14 @@ class PropertyImagesTests(StaffTestCase):
         self.assertEqual(self.client.delete(f"/api/employee/properties/{second.id}/images/{image.id}/").status_code, 404)
         self.assertEqual(first.images.count(), 1)
 
-    def test_deleting_a_listing_removes_its_files(self):
+    def test_deleting_a_listing_keeps_its_files_for_when_it_is_restored(self):
         prop = make_property()
         self._add(prop, [image_file()])
         path = Path(prop.images.first().image.path)
         self.client.delete(f"/api/employee/properties/{prop.id}/")
-        self.assertFalse(path.exists())
+        self.assertTrue(path.exists())
+        self.assertEqual(self.client.post(f"/api/employee/properties/{prop.id}/restore/").status_code, 204)
+        self.assertEqual(len(self.client.get(f"/api/employee/properties/{prop.id}/").data["images"]), 1)
 
 
 class MatchListSortTests(StaffTestCase):
