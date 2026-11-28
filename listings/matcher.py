@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.utils import timezone
 
 BIDI_AND_DIACRITICS = re.compile("[‎‏ً-ْ]")
@@ -83,9 +83,16 @@ MIN_VISIBLE_SCORE = 60
 LAND_TYPE_STARTS = ("أرض", "ارض", "أراضي", "اراضي")
 
 
+def has_video(prefix=""):
+    """Whether a listing has a video. A condition for a filter, or a value to annotate."""
+    from .models import PropertyVideo
+
+    return Exists(PropertyVideo.objects.filter(property=OuterRef(f"{prefix}pk")))
+
+
 def worth_showing_q(prefix=""):
-    """A listing with photos, or land: land shows without them, as most of it is listed that way."""
-    shown = Q(**{f"{prefix}image_count__gt": 0})
+    """A listing with photos or a video, or land: land shows without them, as most of it is listed that way."""
+    shown = Q(**{f"{prefix}image_count__gt": 0}) | Q(has_video(prefix))
     for start in LAND_TYPE_STARTS:
         shown |= Q(**{f"{prefix}property_type__startswith": start})
     return shown
@@ -93,9 +100,9 @@ def worth_showing_q(prefix=""):
 
 def visible_match_q(prefix=""):
     """Matches worth an employee's time. Weak ones, ones whose listing ended and ones
-    whose listing has no photos are hidden, never deleted, and any match someone
-    already worked on stays visible. Land shows without photos: there is little to
-    photograph, and most land is listed that way."""
+    whose listing has neither photos nor a video are hidden, never deleted, and any
+    match someone already worked on stays visible. Land shows without them: there is
+    little to photograph, and most land is listed that way."""
     return (
         Q(
             worth_showing_q(f"{prefix}property__"),

@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { PropertyListItem } from "@/lib/types";
 import FavoriteButton from "@/components/FavoriteButton";
 import PropertyPrice from "@/components/PropertyPrice";
+import VideoTile from "@/components/VideoTile";
 
 // 377.70 reads better as 377.7, and 1250 as 1,250.
 function formatArea(area: string | number): string {
@@ -39,14 +40,7 @@ export default function PropertyCard({
               className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
             />
           ) : property.has_video ? (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-navy text-sm text-white">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gold text-navy" aria-hidden="true">
-                <svg viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </span>
-              فيديو للعقار
-            </div>
+            <VideoTile />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-sm text-slate-500">
               لا توجد صورة

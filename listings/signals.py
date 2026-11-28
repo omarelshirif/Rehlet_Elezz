@@ -28,8 +28,8 @@ def auto_match_request(sender, instance, created, update_fields=None, raw=False,
 
 
 def _refresh_requests_matched_to(property_id):
-    """Matches to a listing without photos are hidden, so its first photo or the loss of
-    its last one changes what its requests show."""
+    """Matches to a listing with neither photos nor a video are hidden, so its first photo
+    or video, or the loss of its last one, changes what its requests show."""
     request_ids = list(PropertyMatch.objects.filter(property_id=property_id).values_list("request_id", flat=True))
     if request_ids:
         refresh_latest_match(request_ids)
@@ -59,10 +59,23 @@ def count_removed_image(sender, instance, **kwargs):
         instance.cleaned_image.delete(save=False)
 
 
+def _video_alone_decides(property_id):
+    """Whether the listing has no photos, so a video is what shows or hides its matches."""
+    return Property.objects.filter(pk=property_id, image_count=0).exists()
+
+
+@receiver(post_save, sender=PropertyVideo)
+def show_matches_of_filmed_listing(sender, instance, created, raw=False, **kwargs):
+    if created and not raw and _video_alone_decides(instance.property_id):
+        _refresh_requests_matched_to(instance.property_id)
+
+
 @receiver(post_delete, sender=PropertyVideo)
 def delete_video_file(sender, instance, **kwargs):
     if instance.video:
         instance.video.delete(save=False)
+    if _video_alone_decides(instance.property_id):
+        _refresh_requests_matched_to(instance.property_id)
 
 
 @receiver(post_delete, sender=PropertyMatch)

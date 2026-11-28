@@ -9,6 +9,9 @@ def count_existing_matches(apps, schema_editor):
 
     PropertyMatch = apps.get_model("listings", "PropertyMatch")
     PropertyRequest = apps.get_model("listings", "PropertyRequest")
+    if not PropertyMatch.objects.exists():
+        # A new database: nothing to count, and the rule reads tables later migrations add.
+        return
     by_count = defaultdict(list)
     for row in PropertyMatch.objects.filter(visible_match_q()).order_by().values("request_id").annotate(n=Count("id")):
         by_count[row["n"]].append(row["request_id"])

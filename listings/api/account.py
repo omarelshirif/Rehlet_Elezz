@@ -18,11 +18,11 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
-from listings.matcher import MIN_VISIBLE_SCORE
+from listings.matcher import MIN_VISIBLE_SCORE, has_video
 from listings.models import Favorite, Inquiry, Property, PropertyRequest
 
 from .match_filters import _choices, _day, filter_match_list, match_filter_options
-from .property_filters import filter_property_list, has_video, property_filter_options
+from .property_filters import filter_property_list, property_filter_options
 from .serializers import PropertyRequestCreateSerializer, PropertySerializer, PublicInquiryCreateSerializer
 
 # The request filters a visitor's own list takes; the rest are for the staff's lists.

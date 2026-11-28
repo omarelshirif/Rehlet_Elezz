@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 from listings.matcher import MIN_VISIBLE_SCORE
-from listings.models import Customer, Property, PropertyMatch, PropertyRequest
+from listings.models import Customer, Property, PropertyMatch, PropertyRequest, PropertyVideo
 
 
 class MatchVisibilityTests(APITestCase):
@@ -80,6 +80,17 @@ class LandWithoutPhotosTests(APITestCase):
         self.land_request.refresh_from_db()
         self.flat_request.refresh_from_db()
         self.assertEqual((self.land_request.visible_matches, self.flat_request.visible_matches), (1, 0))
+
+    def test_a_video_shows_a_listing_without_photos_and_its_loss_hides_it_again(self):
+        video = PropertyVideo.objects.create(property=self.flat, video="a.mp4")
+        self.assertEqual(self._shown(self.flat_request), [self.flat.id])
+        self.flat_request.refresh_from_db()
+        self.assertEqual(self.flat_request.visible_matches, 1)
+
+        video.delete()
+        self.assertEqual(self._shown(self.flat_request), [])
+        self.flat_request.refresh_from_db()
+        self.assertEqual(self.flat_request.visible_matches, 0)
 
 
 class MatchStatusTests(APITestCase):

@@ -2,10 +2,8 @@
 can be on at once, and any one of the values chosen within a filter is enough."""
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, Exists, OuterRef
+from django.db.models import Count
 from django.db.models.functions import Coalesce, TruncDate
-
-from listings.models import PropertyVideo
 
 from .match_filters import _choices, _counted, _day, _number
 
@@ -14,11 +12,6 @@ PROPERTY_FILTERS = (
 )
 # The filters that are a choice among the values the listings have, and the field each reads.
 CHOICE_FILTERS = (('purpose', 'purposes'), ('property_type', 'types'), ('city', 'cities'), ('district', 'districts'))
-
-
-def has_video():
-    """Whether a listing has a video. A condition for a filter, or a value to annotate."""
-    return Exists(PropertyVideo.objects.filter(property=OuterRef('pk')))
 
 
 def filter_property_list(queryset, params):

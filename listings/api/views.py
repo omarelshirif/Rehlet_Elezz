@@ -29,7 +29,7 @@ from listings.dealapp_phones import pull_request_phone
 from listings.haraj_phones import is_haraj, pull_post_phone
 from listings.customers import claim_phone
 from listings.clipboard import MAX_PHOTOS, ClipboardUnavailable, copy_photos, paste_into_whatsapp_later
-from listings.matcher import worth_showing_q, MIN_VISIBLE_SCORE, refresh_latest_match, summary_fields, visible_match_q
+from listings.matcher import has_video, worth_showing_q, MIN_VISIBLE_SCORE, refresh_latest_match, summary_fields, visible_match_q
 from listings.models import (
     Customer, CustomerName, Inquiry, Property, PropertyImage, PropertyMatch, PropertyRequest, PropertyVideo,
     SyncCity, SyncState,
@@ -44,7 +44,7 @@ from listings.whatsapp_web import NotLinked, SendFailed, send_now
 
 from .match_filters import filter_match_list, match_filter_options, our_request_ids, request_form_options
 from .customer_filters import customer_filter_options, filter_customer_list
-from .property_filters import filter_property_list, has_video, property_filter_options
+from .property_filters import filter_property_list, property_filter_options
 from .pagination import NumberedPagination, sort_by
 from .permissions import IsStaff
 from .serializers import (
@@ -127,7 +127,7 @@ def _visible_match_total():
 
 def _public_listings(source):
     """What the site shows visitors: listings still up, and with photos or a video unless they're land."""
-    queryset = Property.objects.filter(worth_showing_q() | has_video(), is_active=True)
+    queryset = Property.objects.filter(worth_showing_q(), is_active=True)
     if source == 'agency':
         return queryset.filter(is_agency_property=True)
     if source == 'customers':
