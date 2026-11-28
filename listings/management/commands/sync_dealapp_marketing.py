@@ -6,8 +6,9 @@ Both are saved as properties, so the smart matching treats them like any other l
 the match lists can show each kind on its own.
 
 An owner's listing whose owner accepted this account's marketing proposal becomes one of our
-own listings, with the owner as its customer. From then on it is staff's to end: leaving
-DealApp's list no longer ends it, and it is never handed back to the owners' list.
+own listings, with the owner as its customer, for as long as that stands. When the proposal
+ends or is withdrawn it is an owner's listing again, and when it leaves DealApp's list it ends
+like any other. A listing staff made ours by hand is left with our listings either way.
 
 Each hourly run reads only what's new. Once a day a run reads both lists to the end, and
 listings that left a list are taken out: an owner's listing ends, and a broker's goes back to
@@ -203,6 +204,8 @@ class Command(BaseCommand):
         self.photo_failures = Counter()
         self.video_failures = Counter()
         self.moved_to_ours = 0
+        self.handed_back = 0
+        self.ended_ours = 0
         cities = selected_cities(DEALAPP)
         if not cities:
             self.stdout.write("ℹ️ لا توجد مدينة مختارة متاحة في ديل أب، لم يُسحب شيء.")
@@ -219,6 +222,10 @@ class Command(BaseCommand):
         summary = f"جديد: {totals['saved']} | محدّث: {totals['updated']}"
         if self.moved_to_ours:
             summary += f" | انتقل لعقاراتنا بعد قبول المالك: {self.moved_to_ours}"
+        if self.handed_back:
+            summary += f" | خرج من عقاراتنا بعد انتهاء العرض: {self.handed_back}"
+        if self.ended_ours:
+            summary += f" | انتهى من عقاراتنا بعد خروجه من ديل أب: {self.ended_ours}"
         if self.item_errors:
             summary += f" | فشل {sum(self.item_errors.values())} ({describe_item_errors(self.item_errors)})"
         if self.photo_failures:
@@ -333,18 +340,25 @@ class Command(BaseCommand):
         fields = listing_fields(kind, item, list_page)
         moved = False
         if kind == Property.OWNER:
-            current = Property.objects.filter(external_id=ad_id).values("listing_kind", "is_agency_property").first()
+            current = Property.objects.filter(external_id=ad_id).values(
+                "listing_kind", "is_agency_property", "owner_accepted",
+            ).first()
             if accepted(item):
-                # Ours from here on: with our own listings, which are a tab of the ads page.
-                fields.update({"listing_kind": Property.AD, "is_agency_property": True})
+                # Ours while that stands: with our own listings, which are a tab of the ads page.
+                fields.update({"listing_kind": Property.AD, "is_agency_property": True, "owner_accepted": True})
                 if fields.get("advertiser_phone"):
                     fields["owner"] = owner_customer(item, fields["advertiser_phone"])
                 moved = current is None or current["listing_kind"] != Property.AD
+            elif current and current["owner_accepted"]:
+                # The proposal ended or was withdrawn: an owner's listing again, like the rest of the list.
+                fields.update({"is_agency_property": False, "owner_accepted": False})
+                moved = True
+                self.handed_back += 1
             elif current and current["is_agency_property"]:
-                fields["listing_kind"] = Property.AD  # already ours: it stays with our listings
+                fields["listing_kind"] = Property.AD  # staff made it ours: it stays with our listings
         prop, created = Property.objects.update_or_create(external_id=ad_id, defaults=fields)
         if moved:
-            self.moved_to_ours += 1
+            self.moved_to_ours += prop.is_agency_property
             # Each match list counts one kind of listing, and this one just changed lists.
             refresh_latest_match(set(PropertyMatch.objects.filter(property=prop).values_list("request_id", flat=True)))
         if "images" not in prop.staff_edited_fields:
@@ -430,6 +444,12 @@ class Command(BaseCommand):
         if kind == Property.OWNER:
             count = gone.update(is_active=False, source_ended_at=now, matched_at=None)
             self.stdout.write(f"🔚 الملاك: انتهى {count}")
+            # Ours by the owner's acceptance are on this list too, and end with it like the rest.
+            ours = Property.objects.filter(owner_accepted=True, is_active=True, city=self.city.name)
+            ended = ours.exclude(external_id__in=seen).update(is_active=False, source_ended_at=now, matched_at=None)
+            self.ended_ours += ended
+            if ended:
+                self.stdout.write(f"🔚 عقاراتنا: انتهى {ended} بعد خروجه من قائمة الملاك")
         else:
             # Some are public ads too: the daily source check confirms or ends them.
             count = gone.update(listing_kind=Property.AD, source_checked_at=None, matched_at=None)

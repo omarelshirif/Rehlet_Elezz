@@ -107,17 +107,55 @@ class MarketingSyncTests(APITestCase):
         self.assertEqual((from_request.phone, from_request.phone_pulled_at), ("+966509999999", None))
         self.assertEqual(Customer.objects.count(), 2)
 
-    def test_ours_stays_ours_after_it_leaves_dealapp_list(self):
-        self.run_sync(owners=[page([self.accepted_entry("a" * 24), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+    def full_scan(self, *owners):
         SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
-        self.run_sync(owners=[page([entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        self.run_sync(owners=[page(list(owners))], brokers=[page([])])
+
+    def test_ours_ends_when_it_leaves_dealapp_list_and_is_up_again_if_it_returns(self):
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        self.full_scan(entry("d" * 24, Property.OWNER))
+        ours = Property.objects.get(external_id="a" * 24)
+        self.assertEqual((ours.listing_kind, ours.is_agency_property, ours.is_active), (Property.AD, True, False))
+        self.assertIsNotNone(ours.source_ended_at)
+        self.full_scan(self.accepted_entry("a" * 24), entry("d" * 24, Property.OWNER))
+        ours.refresh_from_db()
+        self.assertEqual((ours.listing_kind, ours.is_agency_property, ours.is_active), (Property.AD, True, True))
+
+    def test_ours_is_an_owners_listing_again_when_the_proposal_ends(self):
+        request_obj = PropertyRequest.objects.create(
+            customer=Customer.objects.create(name="C", phone="0590000887"),
+            purpose="للبيع", property_type="شقة", request_type="شراء", city="الرياض", district="الملقا",
+        )
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24), self.accepted_entry("d" * 24, phone="0509999999")])], brokers=[page([])])
+        Property.objects.update(image_count=1)
+        run_pending_matches()
+        request_obj.refresh_from_db()
+        self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (0, 2))
+
+        expired = {**entry("a" * 24, Property.OWNER), "proposal": {"status": "EXPIRED"}}
+        self.full_scan(expired, entry("d" * 24, Property.OWNER))  # the other's proposal is gone altogether
+        for listing in Property.objects.all():
+            self.assertEqual(
+                (listing.listing_kind, listing.is_agency_property, listing.owner_accepted, listing.is_active),
+                (Property.OWNER, False, False, True),
+            )
+        self.assertEqual(Property.objects.get(external_id="a" * 24).advertiser_phone, "+966501234567")
+        request_obj.refresh_from_db()
+        self.assertEqual((request_obj.owner_matches, request_obj.visible_matches), (2, 0))
+
+    def test_a_listing_staff_made_ours_stays_ours_whatever_dealapp_says(self):
+        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
+        Property.objects.filter(external_id="a" * 24).update(is_agency_property=True)
+        self.full_scan(entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER))
+        self.full_scan(entry("d" * 24, Property.OWNER))
         ours = Property.objects.get(external_id="a" * 24)
         self.assertEqual((ours.listing_kind, ours.is_agency_property, ours.is_active), (Property.AD, True, True))
-        # Back on the list without the accepted proposal: it is not handed back to the owners' list.
-        SyncProgress.objects.filter(task="marketing").update(last_full_scan_at=timezone.now() - timedelta(days=2))
-        self.run_sync(owners=[page([entry("a" * 24, Property.OWNER), entry("d" * 24, Property.OWNER)])], brokers=[page([])])
-        ours.refresh_from_db()
-        self.assertEqual((ours.listing_kind, ours.is_agency_property), (Property.AD, True))
+
+    def test_a_short_list_does_not_end_ours_either(self):
+        rows = [entry(f"{i:024x}", Property.OWNER) for i in range(30)]
+        self.run_sync(owners=[page([self.accepted_entry("a" * 24), *rows])], brokers=[page([])])
+        self.full_scan(rows[0])
+        self.assertTrue(Property.objects.get(external_id="a" * 24).is_active)
 
     def test_moving_to_ours_moves_its_matches_to_the_ads_list(self):
         request_obj = PropertyRequest.objects.create(

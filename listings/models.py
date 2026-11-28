@@ -95,6 +95,9 @@ class CustomerName(models.Model):
 class Property(models.Model):
     external_id    = models.CharField(max_length=100, unique=True, null=True, blank=True, verbose_name="معرف الإعلان")
     is_agency_property = models.BooleanField(default=False, verbose_name="عقار خاص بالوكالة")
+    # Ours because its owner accepted this account's marketing proposal on DealApp. It stops
+    # being ours when that proposal ends or the listing leaves DealApp's owners' list.
+    owner_accepted = models.BooleanField(default=False, db_default=False, editable=False)
 
     # البيانات الأساسية
     title          = models.CharField(max_length=200, verbose_name="العنوان")
