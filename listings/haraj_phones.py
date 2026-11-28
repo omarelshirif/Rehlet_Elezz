@@ -17,9 +17,8 @@ from django.utils import timezone
 from listings.customers import claim_phone
 from listings.haraj import EXTERNAL_ID_PREFIX
 from listings.haraj_web import SIGN_IN_FIRST, ContactFailed, contact_number
-from listings.matcher import visible_match_q
-from listings.models import HarajContactPress, Property, PropertyMatch, PropertyRequest
-from listings.phones import normalize_phone
+from listings.models import HarajContactPress, Property, PropertyRequest
+from listings.phones import NEWEST_FIRST, normalize_phone
 
 # What each press came to, by post id and with no number in it, to see why some give none.
 log = logging.getLogger("haraj_phones")
@@ -31,8 +30,6 @@ if not log.handlers and "test" not in sys.argv:
     log.setLevel(logging.INFO)
     log.propagate = False
 
-# The hourly pass looks at this many of the best matches for posts still without a number.
-BEST_MATCHES_READ = 600
 
 
 def is_haraj(external_id) -> bool:
@@ -73,24 +70,20 @@ def _record(external_id, found):
 
 def waiting_posts(limit):
     """Up to `limit` open Haraj requests worth a press: the customer has no number and the post
-    was never pressed. Requests with a match an employee can see come first, best match first,
-    then the newest; one per customer, since the number is the customer's. Listings are left to
-    the button on their page. Each is ("request", row)."""
+    was never pressed. The newest request first, so the day's own requests are covered before
+    what is left of the limit goes to older ones; one per customer, since the number is the
+    customer's. Listings are left to the button on their page. Each is ("request", row)."""
     pressed = HarajContactPress.objects.values("external_id")
     requests = (
         PropertyRequest.objects.filter(external_id__startswith=EXTERNAL_ID_PREFIX, is_active=True, hidden_by_staff=False)
         .filter(Q(customer__phone__isnull=True) | Q(customer__phone=""))
         .exclude(external_id__in=pressed)
     )
-    matched = PropertyMatch.objects.filter(visible_match_q(), is_handled=False, request__in=requests).order_by(
-        "-match_score", "-id"
-    ).values_list("request_id", flat=True)[:BEST_MATCHES_READ]
-    first = list(dict.fromkeys(matched))
     # A few to spare, for the ones that turn out to share a customer.
-    rest = requests.exclude(id__in=first).order_by("-id").values_list("id", flat=True)[: limit * 4]
-    rows = PropertyRequest.objects.select_related("customer").in_bulk([*first, *rest])
+    newest = list(requests.order_by(*NEWEST_FIRST).values_list("id", flat=True)[: limit * 4])
+    rows = PropertyRequest.objects.select_related("customer").in_bulk(newest)
     chosen, customers = [], set()
-    for request_id in (*first, *rest):
+    for request_id in newest:
         row = rows.get(request_id)
         if row and row.customer_id not in customers and len(chosen) < limit:
             customers.add(row.customer_id)

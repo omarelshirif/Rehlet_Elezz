@@ -84,7 +84,8 @@ export const TASK_LABELS: Readonly<Record<string, TaskLabel>> = {
   propertyfinder: { label: "إعلانات بروبرتي فايندر", source: "بروبرتي فايندر" },
   check_listings: { label: "فحص الإعلانات المنتهية" },
   backup_data: { label: "النسخة الاحتياطية" },
-  haraj_phones: { label: "أرقام حراج (للتوافقات)" },
+  haraj_phones: { label: "أرقام حراج (الأحدث أولًا)" },
+  dealapp_phones: { label: "أرقام ديل أب (الأحدث أولًا)" },
   indicator_prices: { label: "أسعار الأحياء (المؤشرات العقارية)" },
   clean_images: { label: "إزالة بيانات المعلنين من الصور" },
 };

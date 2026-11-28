@@ -1,11 +1,12 @@
-"""Pulls the number of every DealApp customer who has none yet, for requests that were
-synced before the sync started asking for numbers.
+"""Pulls the number of every DealApp customer who has none yet: requests the sync could not
+ask about when they arrived, and those synced before it started asking for numbers.
 
 One active request per customer, newest first, at a gentle pace, and no more than the
 daily limit allows (counted together with the numbers the sync pulls). Each number is asked for
 the way DealApp's call button does, which DealApp records as this account contacting the
-request. A rate limit pauses the run, and repeated limits, repeated refusals or a refused
-token end it; running it again carries on with whoever still has no number.
+request. A request that has no number to give is remembered and not asked about again. A rate
+limit pauses the run, and repeated limits, repeated refusals or a refused token end it; running
+it again carries on with whoever still has no number.
 """
 import random
 import time
@@ -25,7 +26,7 @@ from listings.management.commands.sync_requests import (
 )
 from listings.customers import claim_phone
 from listings.models import Customer, PropertyRequest
-from listings.phones import is_under_review, normalize_phone, pulled_today, pulls_left
+from listings.phones import NEWEST_FIRST, is_under_review, normalize_phone, pulled_today, pulls_left
 from listings.source_keys import DEALAPP, get_key
 
 PULLED, NO_METHOD, CLOSED, TAKEN, FAILED = "pulled", "no_method", "closed", "taken", "failed"
@@ -33,6 +34,8 @@ LABELS = {
     PULLED: "تم سحبه", NO_METHOD: "شات فقط", CLOSED: "طلب مغلق",
     TAKEN: "الرقم لعميل آخر", FAILED: "لم يرجع",
 }
+# Asking again would give the same answer, so the request is not asked about twice.
+NOTHING_TO_GIVE = (NO_METHOD, CLOSED, TAKEN)
 
 
 class Stop(Exception):
@@ -40,11 +43,13 @@ class Stop(Exception):
 
 
 def customers_to_fill(limit=None):
-    """(customer id, request external id) for every customer with no number, newest active request first."""
+    """(customer id, request external id) for every customer with no number, newest active request
+    first. Requests already asked about that had no number to give are left out."""
     rows = (
         PropertyRequest.objects
         .filter(Q(customer__phone__isnull=True) | Q(customer__phone=""), external_id__regex=DEALAPP_ID, is_active=True)
-        .order_by("-id")
+        .filter(phone_asked_at__isnull=True)
+        .order_by(*NEWEST_FIRST)
         .values_list("customer_id", "external_id")
     )
     picked = {}
@@ -60,18 +65,24 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--limit", type=int, default=None)
         parser.add_argument("--delay", type=float, default=4.0, help="ثواني الانتظار بين كل عميل والتاني")
+        parser.add_argument("--most", type=int, default=None, help="أقصى عدد أرقام تُسحب في هذه المرة")
+        parser.add_argument("--read", type=int, default=None, help="أقصى عدد طلبات تُقرأ في هذه المرة")
+        parser.add_argument("--reserve", type=int, default=0, help="أرقام تُترك من الحد اليومي للطلبات الجديدة")
 
-    def handle(self, *args, limit=None, delay=4.0, **options):
+    def handle(self, *args, limit=None, delay=4.0, most=None, read=None, reserve=0, **options):
         self.token = get_key(DEALAPP)
         if not self.token:
             raise CommandError("مفتاح ديل أب غير محفوظ، أضفه من صفحة المزامنة")
         if not settings.DEALAPP_PULL_PHONES:
             raise CommandError("سحب الأرقام موقوف (DEALAPP_PULL_PHONES في ملف .env).")
         waiting = customers_to_fill()
-        budget = pulls_left(pulled_today().count())
-        todo = waiting[:min(budget, limit or budget)]
+        budget = max(0, pulls_left(pulled_today().count()) - reserve)
+        # How many numbers may still be asked for, and how many requests may be read to find
+        # them: one that takes chat only costs a read and no number.
+        allowed = min(budget, len(waiting), *(cap for cap in (limit, most) if cap))
+        todo = waiting[:read] if read else waiting
         self.stdout.write(
-            f"👥 عملاء بدون رقم: {len(waiting)} | المتاح الآن: {len(todo)} "
+            f"👥 عملاء بدون رقم: {len(waiting)} | المتاح الآن: {allowed} "
             f"(الحد {settings.DEALAPP_PHONE_DAILY_LIMIT} رقم كل 24 ساعة)"
         )
         self.rate_limits = 0
@@ -79,19 +90,24 @@ class Command(BaseCommand):
         try:
             with httpx.Client(timeout=30.0, follow_redirects=True) as client:
                 for customer_id, external_id in todo:
+                    # Each of these was a contact DealApp recorded, whoever the number turned out to be.
+                    if counts.get(PULLED, 0) + counts.get(TAKEN, 0) >= allowed:
+                        break
                     outcome = self._pull(client, customer_id, external_id, delay)
                     done += 1
                     counts[outcome] = counts.get(outcome, 0) + 1
+                    if outcome in NOTHING_TO_GIVE:
+                        PropertyRequest.objects.filter(external_id=external_id).update(phone_asked_at=timezone.now())
                     failures = failures + 1 if outcome == FAILED else 0
                     if failures >= PHONE_FAILURES_BEFORE_STOP:
                         raise Stop(f"ديل أب لم يرجّع الرقم {failures} مرات ورا بعض، وقفت.")
                     if done % 25 == 0:
-                        self._report(done, len(todo), counts)
+                        self._report(done, counts)
                     time.sleep(delay + random.uniform(0, 1.5))
         except Stop as stop:
-            self._report(done, len(todo), counts)
+            self._report(done, counts)
             raise CommandError(f"{stop} شغّله تاني بعدين يكمل الباقي.")
-        self._report(done, len(todo), counts)
+        self._report(done, counts)
 
     def _send(self, client, method, url, **kwargs):
         """The response, waiting out rate limits; None when DealApp can't be reached."""
@@ -147,7 +163,7 @@ class Command(BaseCommand):
             return TAKEN
         return PULLED
 
-    def _report(self, done, total, counts):
+    def _report(self, done, counts):
         parts = " | ".join(f"{LABELS[key]}: {count}" for key, count in counts.items())
-        self.stdout.write(f"📊 {done}/{total} | {parts or 'لا شيء بعد'}")
+        self.stdout.write(f"📊 طلبات قُرئت: {done} | {parts or 'لا شيء بعد'}")
         self.stdout.flush()

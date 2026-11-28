@@ -65,8 +65,8 @@ DEALAPP_PULL_PHONES = os.environ.get('DEALAPP_PULL_PHONES', 'True') == 'True'
 # day and the owner chose to use them all here (2026-11-27), so none is left for what the staff
 # do in DealApp's own app on the same day.
 DEALAPP_PHONE_DAILY_LIMIT = int(os.environ.get('DEALAPP_PHONE_DAILY_LIMIT', '100'))
-# Haraj numbers for posts that have a match, read through the platform's signed-in Haraj
-# window. Every press of a contact button there is recorded on the account, so there's a limit.
+# Haraj numbers for the customers behind requests, newest request first, read through the
+# platform's signed-in Haraj window. Every press of a contact button there is recorded on the account, so there's a limit.
 HARAJ_PULL_PHONES = os.environ.get('HARAJ_PULL_PHONES', 'True') == 'True'
 HARAJ_PHONE_DAILY_LIMIT = int(os.environ.get('HARAJ_PHONE_DAILY_LIMIT', '100'))
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')

@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
+from datetime import timedelta
 from io import StringIO
 
 from django.core.management import call_command
@@ -219,15 +220,17 @@ class HourlyPassTests(TestCase):
             call_command("pull_haraj_phones", stdout=out)
         return out.getvalue(), asked
 
-    def test_every_open_request_gets_its_number_matched_ones_first(self):
-        plain_old, plain_new = self._request("haraj-21"), self._request("haraj-22")
-        weak, strong = self._request("haraj-23"), self._request("haraj-24")
-        self._match(weak, self._listing("555"), 70)
-        self._match(strong, self._listing("556"), 95)
+    def test_every_open_request_gets_its_number_the_newest_first(self):
+        now = timezone.now()
+        matched_old, older = self._request("haraj-21"), self._request("haraj-22")
+        today, yesterday = self._request("haraj-23"), self._request("haraj-24")
+        self._match(matched_old, self._listing("555"), 95)  # a good match does not put an old request ahead
+        for request_obj, days in ((matched_old, 9), (older, 3), (today, 0), (yesterday, 1)):
+            PropertyRequest.objects.filter(pk=request_obj.pk).update(requested_at=now - timedelta(days=days))
         output, asked = self._run(side_effect=["0562354841", "0562354842", "0562354843", "0562354844"])
-        self.assertEqual([call.args[0] for call in asked.call_args_list], ["24", "23", "22", "21"])
-        self.assertEqual(Customer.objects.get(pk=strong.customer_id).phone, "+966562354841")
-        self.assertEqual(Customer.objects.get(pk=plain_old.customer_id).phone, "+966562354844")
+        self.assertEqual([call.args[0] for call in asked.call_args_list], ["23", "24", "22", "21"])
+        self.assertEqual(Customer.objects.get(pk=today.customer_id).phone, "+966562354841")
+        self.assertEqual(Customer.objects.get(pk=matched_old.customer_id).phone, "+966562354844")
         self.assertIn("أرقام حراج: 4", output)
 
     def test_listings_are_left_to_their_button(self):

@@ -1,12 +1,15 @@
 from io import StringIO
 from unittest import mock
 
+from datetime import timedelta
+
 import httpx
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
 from django.utils import timezone
 
+from listings import sync_runner
 from listings.management.commands import fill_customer_phones
 from listings.management.commands.fill_customer_phones import customers_to_fill
 from listings.models import Customer, PropertyRequest
@@ -37,6 +40,19 @@ class CustomersToFillTests(TestCase):
         make_request(4, is_active=False)
         make_request(5).__class__.objects.filter(external_id=f"{5:024x}").update(external_id="aqar-5")
         self.assertEqual(customers_to_fill(), [(first.customer_id, f"{2:024x}")])
+
+    def test_the_request_posted_last_comes_first_whenever_it_was_synced(self):
+        now = timezone.now()
+        old, today, yesterday = make_request(1), make_request(2), make_request(3)
+        for request_obj, days in ((old, 9), (today, 0), (yesterday, 1)):
+            PropertyRequest.objects.filter(pk=request_obj.pk).update(requested_at=now - timedelta(days=days))
+        self.assertEqual([external_id for _, external_id in customers_to_fill()], [f"{n:024x}" for n in (2, 3, 1)])
+
+    def test_a_request_that_had_no_number_to_give_is_not_asked_about_again(self):
+        asked = make_request(1)
+        PropertyRequest.objects.filter(pk=asked.pk).update(phone_asked_at=timezone.now())
+        waiting = make_request(2)
+        self.assertEqual(customers_to_fill(), [(waiting.customer_id, f"{2:024x}")])
 
 
 class FillCustomerPhonesTests(TestCase):
@@ -117,3 +133,74 @@ class FillCustomerPhonesTests(TestCase):
     def test_a_refused_token_ends_the_run(self):
         make_request(1)
         self.assertIn("رفض التوكن", self._run([reply(403)]))
+
+    def test_chat_only_and_closed_requests_are_remembered_and_a_failure_is_not(self):
+        chat, closed, failed = make_request(1), make_request(2), make_request(3)
+        self._run([
+            PAGE, reply(500),                                                    # 3: no answer this time
+            reply(200, {"status": "CLOSED_DONE", "notificationMethods": ["CALL_PHONE"]}),  # 2
+            reply(200, {"status": "ACTIVE", "notificationMethods": ["CHAT"]}),   # 1
+        ])
+        for request_obj, remembered in ((chat, True), (closed, True), (failed, False)):
+            request_obj.refresh_from_db()
+            self.assertEqual(request_obj.phone_asked_at is not None, remembered)
+        self.assertEqual(customers_to_fill(), [(failed.customer_id, f"{3:024x}")])
+
+
+class HourlyDealappPassTests(TestCase):
+    """What is left of the day's numbers goes to the newest requests still without one."""
+
+    def _run(self, replies, **settings):
+        self.request = mock.Mock(side_effect=replies)
+        out = StringIO()
+        with mock.patch.object(httpx.Client, "request", self.request), \
+                mock.patch.object(fill_customer_phones.time, "sleep"), \
+                self.settings(DEALAPP_TOKEN="t", DEALAPP_PULL_PHONES=True, **settings):
+            call_command("pull_dealapp_phones", stdout=out)
+        return out.getvalue()
+
+    def _pulled(self):
+        return Customer.objects.exclude(phone=None).exclude(name="اليوم").count()
+
+    def test_it_runs_with_the_other_scheduled_tasks_after_the_requests_sync(self):
+        tasks = list(sync_runner.ALL_COMMANDS)
+        self.assertEqual(sync_runner.ALL_COMMANDS["dealapp_phones"], "pull_dealapp_phones")
+        self.assertLess(tasks.index("requests"), tasks.index("dealapp_phones"))
+
+    def test_a_few_numbers_each_hour_the_newest_request_first(self):
+        for number in range(1, 9):
+            make_request(number)
+        numbers = [reply(200, {"phone": f"05623548{n:02d}"}) for n in range(8)]
+        self._run([step for number in numbers for step in (PAGE, number)])
+        self.assertEqual(self._pulled(), 5)
+        newest = PropertyRequest.objects.order_by("-id")[:5]
+        self.assertTrue(all(request_obj.customer.phone for request_obj in newest))
+
+    def test_some_of_the_daily_limit_is_kept_for_new_requests(self):
+        for index in range(3):
+            Customer.objects.create(name="اليوم", phone=f"050000010{index}", phone_pulled_at=timezone.now())
+        for number in range(1, 6):
+            make_request(number)
+        output = self._run([PAGE, reply(200, {"phone": "0562354841"}), PAGE, reply(200, {"phone": "0562354842"})],
+                           DEALAPP_PHONE_DAILY_LIMIT=15)
+        self.assertEqual(self._pulled(), 2)  # 15 a day, 3 used, 10 kept for new requests
+        self.assertIn("المتاح الآن: 2", output)
+        self.assertEqual(self._run([], DEALAPP_PHONE_DAILY_LIMIT=13).count("تم سحبه"), 0)
+        self.request.assert_not_called()
+
+    def test_chat_only_requests_do_not_use_up_the_hour(self):
+        for number in range(1, 5):
+            make_request(number)
+        chat = reply(200, {"status": "ACTIVE", "notificationMethods": ["CHAT"]})
+        self._run([chat, chat, chat, PAGE, reply(200, {"phone": "0562354841"})])
+        self.assertEqual(self._pulled(), 1)
+        self.assertEqual(PropertyRequest.objects.exclude(phone_asked_at=None).count(), 3)
+
+    def test_it_can_be_turned_off(self):
+        make_request(1)
+        self.request = mock.Mock()
+        out = StringIO()
+        with mock.patch.object(httpx.Client, "request", self.request), self.settings(DEALAPP_TOKEN="t", DEALAPP_PULL_PHONES=False):
+            call_command("pull_dealapp_phones", stdout=out)
+        self.request.assert_not_called()
+        self.assertIn("متوقف", out.getvalue())

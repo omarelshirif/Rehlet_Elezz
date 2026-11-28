@@ -3,9 +3,13 @@ import re
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import F
 from django.utils import timezone
 
 SAUDI_COUNTRY_CODE = "966"
+# The order requests are asked about in: by the day the customer posted, then by when we got them.
+# The day's own requests come first, and what is left of a source's daily limit goes to older ones.
+NEWEST_FIRST = (F("requested_at").desc(nulls_last=True), "-id")
 UNDER_REVIEW = "error.user.underReview"
 
 

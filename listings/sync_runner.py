@@ -25,6 +25,8 @@ TASK_COMMANDS = {
 ALL_COMMANDS = {
     **TASK_COMMANDS, "check_listings": "check_listings", "backup_data": "backup_data",
     "haraj_phones": "pull_haraj_phones",
+    # After the requests sync, which asks for the numbers of the requests that just arrived.
+    "dealapp_phones": "pull_dealapp_phones",
     # Called every hour, pulls about once a month (see the command).
     "indicator_prices": "sync_indicator_prices",
     # Last in the queue: the hour's new photos are in by the time it looks for them.

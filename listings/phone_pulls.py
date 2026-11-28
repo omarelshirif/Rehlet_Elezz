@@ -34,7 +34,10 @@ def phone_pull_statuses():
             "limit": settings.DEALAPP_PHONE_DAILY_LIMIT,
             # DealApp is asked only for customers who take calls or WhatsApp, so each ask gives a number.
             "used": dealapp_found, "found": dealapp_found,
-            "waiting": _open_requests().filter(NO_NUMBER, link__contains="dealapp.sa").values("customer_id").distinct().count(),
+            "waiting": (
+                _open_requests().filter(NO_NUMBER, link__contains="dealapp.sa", phone_asked_at__isnull=True)
+                .values("customer_id").distinct().count()
+            ),
         },
         {
             "source": "haraj", "label": "حراج",

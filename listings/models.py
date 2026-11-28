@@ -251,6 +251,10 @@ class PropertyRequest(models.Model):
     created_at     = models.DateTimeField(auto_now_add=True)
     # When the customer asked: DealApp's own date for synced requests, the day it was added otherwise.
     requested_at   = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="تاريخ الطلب")
+    # When DealApp was asked for the customer's number through this request and had none to give
+    # (the customer takes chat only, the request is closed, or the number is someone else's):
+    # the hourly pass doesn't ask about it again.
+    phone_asked_at = models.DateTimeField(null=True, blank=True, editable=False)
     # DealApp marks some requests as serious; ours and the site's never are.
     is_serious     = models.BooleanField(default=False, editable=False, verbose_name="طلب جاد")
     link           = models.URLField(null=True, blank=True, verbose_name="رابط الطلب الأصلي")
