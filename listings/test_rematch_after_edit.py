@@ -97,6 +97,23 @@ class RematchAfterEditTests(TestCase):
         self.assertEqual(self.request_obj.request_type, "إيجار")
         self.assertEqual(self.request_obj.title, "مطلوب شقة للإيجار")
 
+    def test_changing_the_type_drops_the_category_of_the_old_type(self):
+        client = APIClient()
+        client.force_authenticate(User.objects.create_user("emp3", password="pw12345678", is_staff=True))
+        url = f"/api/employee/requests/{self.request_obj.pk}/"
+        self.assertEqual(client.patch(url, {"district": "النرجس"}, format="json").status_code, 200)
+        self.request_obj.refresh_from_db()
+        self.assertEqual(self.request_obj.property_category, "شقق وغرف")
+
+        self.assertEqual(client.patch(url, {"property_type": "فيلا"}, format="json").status_code, 200)
+        self.request_obj.refresh_from_db()
+        self.assertEqual((self.request_obj.property_type, self.request_obj.property_category), ("فيلا", ""))
+
+        both = {"property_type": "عمارة", "property_category": "عمائر وأبراج"}
+        self.assertEqual(client.patch(url, both, format="json").status_code, 200)
+        self.request_obj.refresh_from_db()
+        self.assertEqual(self.request_obj.property_category, "عمائر وأبراج")
+
     def test_an_edit_that_changes_nothing_about_the_fit_keeps_every_match(self):
         before = set(PropertyMatch.objects.values_list("id", flat=True))
         self._edit_request(max_price=6000000)

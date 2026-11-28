@@ -590,6 +590,9 @@ class EmployeeRequestUpdateSerializer(serializers.ModelSerializer):
         # A title the sync wrote from the type and purpose follows them when they're corrected,
         # and so does "شراء / إيجار", which the lists show and filter by.
         old_title = f"مطلوب {instance.property_type} {instance.purpose}".strip()
+        if 'property_type' in changed and 'property_category' not in changed:
+            # The lists show the category first: one left from the old type would hide the new type.
+            validated_data['property_category'] = ''
         if 'purpose' in changed:
             validated_data['request_type'] = REQUEST_TYPE_BY_PURPOSE.get(
                 validated_data['purpose'], instance.request_type,
