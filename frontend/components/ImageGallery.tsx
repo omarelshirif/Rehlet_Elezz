@@ -19,6 +19,8 @@ export default function ImageGallery({
   const [open, setOpen] = useState(false);
 
   if (images.length === 0) {
+    // The videos are shown under this: they stand in for the photos.
+    if (videos?.length) return null;
     return (
       <div className="w-full aspect-[16/10] rounded-xl bg-slate-200 flex items-center justify-center text-slate-500 font-medium">
         لا توجد صور لهذا العقار

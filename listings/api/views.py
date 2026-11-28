@@ -44,7 +44,7 @@ from listings.whatsapp_web import NotLinked, SendFailed, send_now
 
 from .match_filters import filter_match_list, match_filter_options, our_request_ids, request_form_options
 from .customer_filters import customer_filter_options, filter_customer_list
-from .property_filters import filter_property_list, property_filter_options
+from .property_filters import filter_property_list, has_video, property_filter_options
 from .pagination import NumberedPagination, sort_by
 from .permissions import IsStaff
 from .serializers import (
@@ -126,8 +126,8 @@ def _visible_match_total():
 # ---------------------------------------------------------------------------
 
 def _public_listings(source):
-    """What the site shows visitors: listings still up, and with photos unless they're land."""
-    queryset = Property.objects.filter(worth_showing_q(), is_active=True)
+    """What the site shows visitors: listings still up, and with photos or a video unless they're land."""
+    queryset = Property.objects.filter(worth_showing_q() | has_video(), is_active=True)
     if source == 'agency':
         return queryset.filter(is_agency_property=True)
     if source == 'customers':
@@ -145,7 +145,7 @@ class PropertyListAPIView(generics.ListAPIView):
 
     def get_queryset(self):
         queryset = _public_listings(self.request.query_params.get('source', 'agency'))
-        queryset = queryset.prefetch_related('images').order_by('-image_count', '-id')
+        queryset = queryset.annotate(has_video=has_video()).prefetch_related('images').order_by('-image_count', '-id')
 
         query = self.request.query_params.get('q')
         if query:

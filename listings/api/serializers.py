@@ -124,6 +124,7 @@ class PropertySerializer(serializers.ModelSerializer):
 
     main_image = serializers.SerializerMethodField()
     price_period = serializers.SerializerMethodField()
+    has_video = serializers.SerializerMethodField()
 
     class Meta:
         model = Property
@@ -131,11 +132,15 @@ class PropertySerializer(serializers.ModelSerializer):
             'id', 'title', 'property_type', 'property_category', 'purpose',
             'price_display', 'area', 'city', 'district', 'region',
             'rooms', 'bathrooms', 'is_agency_property', 'created_at', 'listed_at', 'main_image', 'is_active',
-            'price_period', 'listing_kind', 'commission_share',
+            'price_period', 'listing_kind', 'commission_share', 'has_video',
         ]
 
     def get_price_period(self, obj):
         return rent_period_of(obj)
+
+    def get_has_video(self, obj):
+        # Known only where the list worked it out for every listing at once: the visitors' lists.
+        return getattr(obj, 'has_video', False)
 
     def get_main_image(self, obj):
         images = shown_images(obj)

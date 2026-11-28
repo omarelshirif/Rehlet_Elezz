@@ -8,7 +8,9 @@ from rest_framework.test import APITestCase
 
 from listings import matcher
 from listings.management.commands.check_listings import ENDED, LIVE, STOP, UNKNOWN, Command
-from listings.models import Customer, Property, PropertyImage, PropertyMatch, PropertyRequest, SyncState, parse_price_value
+from listings.models import (
+    Customer, Property, PropertyImage, PropertyMatch, PropertyRequest, PropertyVideo, SyncState, parse_price_value,
+)
 
 
 def make_property(external_id=None, **overrides):
@@ -211,6 +213,19 @@ class ListPerformanceTests(APITestCase):
         ids = [row["id"] for row in self.client.get("/api/properties/?source=customers").data["results"]]
         self.assertEqual(ids, [land.id])
         self.assertEqual(self.client.get("/api/properties/filters/?source=customers").data["districts"], ["النرجس"])
+
+    def test_a_listing_with_only_a_video_is_on_the_site(self):
+        filmed = make_property("1", property_type="شقة", district="الملقا")
+        PropertyVideo.objects.create(property=filmed, video="a.mp4")
+        PropertyVideo.objects.create(property=filmed, video="b.mp4")
+        with_photo = make_property("2", property_type="شقة", district="الملقا")
+        PropertyImage.objects.create(property=with_photo, image="a.jpg")
+        cache.clear()
+        rows = self.client.get("/api/properties/?source=customers").data["results"]
+        self.assertEqual([(row["id"], row["has_video"]) for row in rows], [(with_photo.id, False), (filmed.id, True)])
+        options = self.client.get("/api/properties/filters/?source=customers").data
+        self.assertEqual(options["districts"], ["الملقا"])
+        self.assertEqual(options["filter_options"]["districts"][0]["count"], 2)
 
 
     def test_image_count_follows_adds_and_deletes(self):

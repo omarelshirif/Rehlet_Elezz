@@ -34,6 +34,8 @@ export interface PropertyListItem {
   listing_kind: "ad" | "owner" | "broker";
   // A broker's listing: their share of the commission to whoever closes, in percent.
   commission_share: number | null;
+  // Told on the visitors' lists only: a listing can be there for its video alone.
+  has_video?: boolean;
 }
 
 export interface PropertyImage {

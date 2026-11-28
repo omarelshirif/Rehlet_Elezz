@@ -38,6 +38,15 @@ export default function PropertyCard({
               sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 33vw, 25vw"
               className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
             />
+          ) : property.has_video ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-navy text-sm text-white">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gold text-navy" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </span>
+              فيديو للعقار
+            </div>
           ) : (
             <div className="w-full h-full flex items-center justify-center text-sm text-slate-500">
               لا توجد صورة

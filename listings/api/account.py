@@ -22,7 +22,7 @@ from listings.matcher import MIN_VISIBLE_SCORE
 from listings.models import Favorite, Inquiry, Property, PropertyRequest
 
 from .match_filters import _choices, _day, filter_match_list, match_filter_options
-from .property_filters import filter_property_list, property_filter_options
+from .property_filters import filter_property_list, has_video, property_filter_options
 from .serializers import PropertyRequestCreateSerializer, PropertySerializer, PublicInquiryCreateSerializer
 
 # The request filters a visitor's own list takes; the rest are for the staff's lists.
@@ -127,7 +127,7 @@ class FavoritesAPIView(generics.ListCreateAPIView):
         return Property.objects.filter(favorited_by__user=self.request.user, is_active=True)
 
     def get_queryset(self):
-        queryset = self._saved().prefetch_related('images').order_by('-favorited_by__id')
+        queryset = self._saved().annotate(has_video=has_video()).prefetch_related('images').order_by('-favorited_by__id')
         return filter_property_list(queryset, self.request.query_params)
 
     def list(self, request, *args, **kwargs):
