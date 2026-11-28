@@ -17,6 +17,7 @@ from django.db import DatabaseError
 from PIL import Image, ImageDraw, ImageFilter
 
 from .image_reader import ReaderUnavailable, read_photos
+from .matcher import recount_advert_photos
 from .models import PropertyImage
 
 logger = logging.getLogger(__name__)
@@ -267,8 +268,12 @@ def check_images(images, workers=1):
         except (ValueError, NotImplementedError) as error:
             raise ReaderUnavailable("the photos are not files on this PC") from error
     readings = read_photos(paths, workers)
+    adverts_changed = set()
     for image, path, lines in zip(images, paths, readings):
+        before = image.clean_status
         image.clean_status = _check_one(image, path, lines)
+        if ADVERT in (before, image.clean_status):
+            adverts_changed.add(image.property_id)
     try:
         PropertyImage.objects.bulk_update(images, ["clean_status", "cleaned_image"])
     except DatabaseError:
@@ -277,6 +282,7 @@ def check_images(images, workers=1):
             if image.cleaned_image:
                 image.cleaned_image.delete(save=False)
         raise
+    recount_advert_photos(adverts_changed)
     return images
 
 

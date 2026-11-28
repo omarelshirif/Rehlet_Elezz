@@ -171,6 +171,8 @@ class Property(models.Model):
     # Kept in step automatically, so lists can filter and sort without parsing or counting.
     price_value = models.BigIntegerField(null=True, blank=True, db_index=True, editable=False)
     image_count = models.PositiveIntegerField(default=0, editable=False)
+    # How many of those photos were found to be adverts and are hidden (listings/image_cleaning.py).
+    advert_image_count = models.PositiveIntegerField(default=0, db_default=0, editable=False)
 
     def save(self, *args, **kwargs):
         if self.hidden_by_staff:

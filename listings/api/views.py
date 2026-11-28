@@ -29,7 +29,7 @@ from listings.dealapp_phones import pull_request_phone
 from listings.haraj_phones import is_haraj, pull_post_phone
 from listings.customers import claim_phone
 from listings.clipboard import MAX_PHOTOS, ClipboardUnavailable, copy_photos, paste_into_whatsapp_later
-from listings.matcher import has_video, worth_showing_q, MIN_VISIBLE_SCORE, refresh_latest_match, summary_fields, visible_match_q
+from listings.matcher import has_video, recount_advert_photos, worth_showing_q, MIN_VISIBLE_SCORE, refresh_latest_match, summary_fields, visible_match_q
 from listings.models import (
     Customer, CustomerName, Inquiry, Property, PropertyImage, PropertyMatch, PropertyRequest, PropertyVideo,
     SyncCity, SyncState,
@@ -656,6 +656,7 @@ class EmployeePropertyImageDetailAPIView(APIView):
         image.cleaned_image = None
         image.clean_status = PropertyImage.KEPT
         image.save(update_fields=['cleaned_image', 'clean_status'])
+        recount_advert_photos([image.property_id])
         return Response(StaffPropertyImageSerializer(image, context={'request': request}).data)
 
     def delete(self, request, pk, image_pk):

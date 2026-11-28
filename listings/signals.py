@@ -1,9 +1,12 @@
 # listings/signals.py
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .matcher import MATCH_FIELDS, find_matches_for_property, find_matches_for_request, refresh_latest_match
+from .matcher import (
+    MATCH_FIELDS, find_matches_for_property, find_matches_for_request, recount_advert_photos, refresh_latest_match,
+    refresh_requests_matched_to,
+)
 from .models import Property, PropertyImage, PropertyMatch, PropertyRequest, PropertyVideo
 
 
@@ -28,11 +31,13 @@ def auto_match_request(sender, instance, created, update_fields=None, raw=False,
 
 
 def _refresh_requests_matched_to(property_id):
-    """Matches to a listing with neither photos nor a video are hidden, so its first photo
-    or video, or the loss of its last one, changes what its requests show."""
-    request_ids = list(PropertyMatch.objects.filter(property_id=property_id).values_list("request_id", flat=True))
-    if request_ids:
-        refresh_latest_match(request_ids)
+    """Matches to a listing with neither photos to show nor a video are hidden, so its first
+    such photo or video, or the loss of its last one, changes what its requests show."""
+    refresh_requests_matched_to([property_id])
+
+
+# A listing with no photo to show: it has none, or all it has were hidden as adverts.
+NONE_TO_SHOW = Q(image_count=F("advert_image_count"))
 
 
 @receiver(post_save, sender=PropertyImage)
@@ -40,19 +45,22 @@ def count_added_image(sender, instance, created, raw=False, **kwargs):
     if not created or raw:
         return
     listing = Property.objects.filter(pk=instance.property_id)
-    if listing.filter(image_count=0).update(image_count=1):
+    if listing.filter(NONE_TO_SHOW).update(image_count=F("image_count") + 1):
         _refresh_requests_matched_to(instance.property_id)
     else:
         listing.update(image_count=F("image_count") + 1)
+    if instance.clean_status == PropertyImage.ADVERT:
+        recount_advert_photos([instance.property_id])
 
 
 @receiver(post_delete, sender=PropertyImage)
 def count_removed_image(sender, instance, **kwargs):
     listing = Property.objects.filter(pk=instance.property_id)
-    if listing.filter(image_count=1).update(image_count=0):
+    listing.filter(image_count__gt=0).update(image_count=F("image_count") - 1)
+    if instance.clean_status == PropertyImage.ADVERT:
+        recount_advert_photos([instance.property_id])
+    elif listing.filter(NONE_TO_SHOW).exists():
         _refresh_requests_matched_to(instance.property_id)
-    else:
-        listing.filter(image_count__gt=0).update(image_count=F("image_count") - 1)
     if instance.image:
         instance.image.delete(save=False)
     if instance.cleaned_image:

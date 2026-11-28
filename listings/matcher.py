@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
-from django.db.models import Count, Exists, Max, OuterRef, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 BIDI_AND_DIACRITICS = re.compile("[‎‏ً-ْ]")
@@ -91,8 +91,13 @@ def has_video(prefix=""):
 
 
 def worth_showing_q(prefix=""):
-    """A listing with photos or a video, or land: land shows without them, as most of it is listed that way."""
-    shown = Q(**{f"{prefix}image_count__gt": 0}) | Q(has_video(prefix))
+    """A listing with photos or a video, or land: land shows without them, as most of it is listed that way.
+    Photos hidden as adverts don't count, except on our own listings: those are the staff's to look after."""
+    shown = (
+        Q(**{f"{prefix}image_count__gt": F(f"{prefix}advert_image_count")})
+        | Q(**{f"{prefix}image_count__gt": 0, f"{prefix}is_agency_property": True})
+        | Q(has_video(prefix))
+    )
     for start in LAND_TYPE_STARTS:
         shown |= Q(**{f"{prefix}property_type__startswith": start})
     return shown
@@ -100,9 +105,9 @@ def worth_showing_q(prefix=""):
 
 def visible_match_q(prefix=""):
     """Matches worth an employee's time. Weak ones, ones whose listing ended and ones
-    whose listing has neither photos nor a video are hidden, never deleted, and any
-    match someone already worked on stays visible. Land shows without them: there is
-    little to photograph, and most land is listed that way."""
+    whose listing has neither photos to show nor a video are hidden, never deleted,
+    and any match someone already worked on stays visible. Land shows without them:
+    there is little to photograph, and most land is listed that way."""
     return (
         Q(
             worth_showing_q(f"{prefix}property__"),
@@ -433,6 +438,36 @@ def refresh_latest_match(request_ids):
                 setattr(row, best, found.get(f"{prefix}best") or 0)
                 setattr(row, count, found.get(f"{prefix}count", 0))
         PropertyRequest.objects.bulk_update(rows, fields, batch_size=200)
+
+
+def refresh_requests_matched_to(property_ids):
+    """Bring up to date what the requests matched to these listings show."""
+    from .models import PropertyMatch
+
+    request_ids = set()
+    for chunk in _chunks(sorted(property_ids)):
+        request_ids.update(PropertyMatch.objects.filter(property_id__in=chunk).values_list("request_id", flat=True))
+    if request_ids:
+        refresh_latest_match(request_ids)
+
+
+def recount_advert_photos(property_ids):
+    """Photos found to be adverts are hidden, and a listing left with none to show is hidden with
+    them. Sets each listing's count of them from its photos as they are now, and brings up to
+    date what the requests matched to a listing whose count changed show."""
+    from .models import Property, PropertyImage
+
+    changed = []
+    for chunk in _chunks(sorted(set(property_ids))):
+        adverts = dict(
+            PropertyImage.objects.filter(property_id__in=chunk, clean_status=PropertyImage.ADVERT)
+            .order_by().values_list("property_id").annotate(n=Count("id"))
+        )
+        for pk, recorded in Property.objects.filter(pk__in=chunk).values_list("pk", "advert_image_count"):
+            if adverts.get(pk, 0) != recorded:
+                Property.objects.filter(pk=pk).update(advert_image_count=adverts.get(pk, 0))
+                changed.append(pk)
+    refresh_requests_matched_to(changed)
 
 
 def find_matches_for_property(property_obj):

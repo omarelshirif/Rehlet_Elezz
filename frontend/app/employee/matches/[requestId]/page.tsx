@@ -179,8 +179,8 @@ export default async function RequestMatchesPage({
       {data.hidden_matches > 0 && (
         <p className="text-sm font-normal text-slate-500 mb-4">
           {showAll
-            ? `يشمل ${data.hidden_matches} توافق مخفي عادةً لأنه ضعيف أو عقاره بدون صور ولا فيديو (غير الأراضي). `
-            : `تم إخفاء ${data.hidden_matches} توافق ضعيف أو عقاره بدون صور ولا فيديو (غير الأراضي). `}
+            ? `يشمل ${data.hidden_matches} توافق مخفي عادةً لأنه ضعيف أو عقاره بدون صور تُعرض ولا فيديو (غير الأراضي). `
+            : `تم إخفاء ${data.hidden_matches} توافق ضعيف أو عقاره بدون صور تُعرض ولا فيديو (غير الأراضي). `}
           <Link
             href={`/employee/matches/${requestId}${hrefWith({ ...keep, show: showAll ? undefined : "all" })}`}
             className="text-navy font-medium underline"

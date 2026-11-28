@@ -12,7 +12,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError
 from django.test import SimpleTestCase, TestCase, override_settings
 from PIL import Image, ImageDraw
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from listings import clipboard, image_cleaning, image_reader, sync_runner
 from listings.image_cleaning import (
@@ -256,6 +256,63 @@ class CheckImagesTests(StoredPhotoTestCase):
         original, copy = image.image.path, image.cleaned_image.path
         image.delete()
         self.assertFalse(os.path.exists(original) or os.path.exists(copy))
+
+
+POSTER = [*(line(f"شقة للإيجار سطر {n}", 40, 30 + n * 45, 360, 60 + n * 45) for n in range(10)), PHONE_BANNER]
+
+
+class AdvertOnlyListingTests(StoredPhotoTestCase):
+    """A listing left with no photo to show is off the site and its matches are hidden, unless it is ours."""
+
+    def setUp(self):
+        super().setUp()
+        customer = Customer.objects.create(name="Buyer", phone="+966500000072")
+        self.request_obj = PropertyRequest.objects.create(customer=customer, purpose="للبيع", city="الرياض", request_type="شراء")
+        PropertyMatch.objects.create(request=self.request_obj, property=self.prop, match_score=90)
+        self.poster = self.photo()
+
+    def shown(self, source="customers"):
+        self.request_obj.refresh_from_db()
+        self.prop.refresh_from_db()
+        on_site = self.client.get(f"/api/properties/?source={source}").data["count"]
+        return self.prop.advert_image_count, on_site, self.request_obj.visible_matches
+
+    def test_it_shows_until_its_only_photo_is_found_to_be_an_advert(self):
+        self.assertEqual(self.shown(), (0, 1, 1))
+        self.check([self.poster], POSTER)
+        self.assertEqual(self.shown(), (1, 0, 0))
+
+    def test_a_photo_to_show_brings_it_back_and_losing_that_photo_hides_it_again(self):
+        self.check([self.poster], POSTER)
+        real = self.photo(name="room.jpg")
+        self.assertEqual(self.shown(), (1, 1, 1))
+        real.delete()
+        self.assertEqual(self.shown(), (1, 0, 0))
+
+    def test_an_employee_showing_the_photo_brings_it_back(self):
+        self.check([self.poster], POSTER)
+        staff = APIClient()
+        staff.force_authenticate(User.objects.create_user(username="s3", password="pw12345678", is_staff=True))
+        url = f"/api/employee/properties/{self.prop.id}/images/{self.poster.id}/"
+        self.assertEqual(staff.patch(url, {"use_original": True}, format="json").status_code, 200)
+        self.assertEqual(self.shown(), (0, 1, 1))
+
+    def test_deleting_the_advert_leaves_a_listing_without_photos(self):
+        self.check([self.poster], POSTER)
+        self.poster.delete()
+        self.prop.refresh_from_db()
+        self.assertEqual((self.prop.image_count, self.prop.advert_image_count), (0, 0))
+        self.assertEqual(self.shown(), (0, 0, 0))
+
+    def test_our_own_listing_stays_up_with_only_an_advert(self):
+        Property.objects.filter(pk=self.prop.pk).update(is_agency_property=True)
+        self.check([self.poster], POSTER)
+        self.assertEqual(self.shown("agency"), (1, 1, 1))
+
+    def test_land_stays_up_as_it_does_without_photos(self):
+        Property.objects.filter(pk=self.prop.pk).update(property_type="أرض سكنية")
+        self.check([self.poster], POSTER)
+        self.assertEqual(self.shown(), (1, 1, 1))
 
 
 class SharingTests(StoredPhotoTestCase):
