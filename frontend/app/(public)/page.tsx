@@ -28,13 +28,13 @@ interface ListState {
 }
 
 // The site's own order (most photos, then newest) is what the list has when nothing is asked,
-// so it comes first and stays out of the address.
+// so it comes first and stays out of the address. Visitors are not offered an order by price:
+// the owner took it out, as the sources' own prices put placeholders ("1 ريال") and slips
+// first whichever way it runs. The price filter narrows by price instead.
 const SITE_ORDER = "photos";
 const SORT_OPTIONS = [
   { value: SITE_ORDER, label: "الأكثر صورًا" },
   { value: "-date", label: "الأحدث" },
-  { value: "price", label: "السعر: الأقل أولًا" },
-  { value: "-price", label: "السعر: الأعلى أولًا" },
   { value: "-area", label: "المساحة: الأكبر أولًا" },
   { value: "area", label: "المساحة: الأصغر أولًا" },
 ] as const;
@@ -46,7 +46,7 @@ function readState(sp: HomeSearchParams): ListState {
     source: sp.source === "customers" || sp.source === "agency" ? sp.source : "all",
     q: typeof sp.q === "string" ? sp.q.trim() : "",
     filters: pickPropertyFilters(sp),
-    sort: pickSort(typeof sp.sort === "string" ? sp.sort : undefined, ["date", "price", "area"], SITE_ORDER),
+    sort: pickSort(typeof sp.sort === "string" ? sp.sort : undefined, ["date", "area"], SITE_ORDER),
     page: Number(sp.page) > 0 ? Number(sp.page) : 1,
   };
 }
