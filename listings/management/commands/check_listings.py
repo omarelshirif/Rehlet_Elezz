@@ -9,20 +9,23 @@ Wasalt is asked only whether a listing's page is still there (a HEAD, so no page
 downloaded), a few at a time. Haraj has no way to ask and Property Finder refuses us on a
 listing's own page, so those two syncs end their own listings.
 """
+import threading
 import time
 from datetime import timedelta
 
 import httpx
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import F, Q
+from django.db import connection
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from listings.management.commands.sync_ads import listing_date
 from listings.management.commands.sync_ads_aqar import AQAR_USER_AGENT, GRAPHQL_URL, aqar_listing_date
 from listings.management.commands.sync_requests import client_identity, request_details
 from listings.maps import aqar_location, dealapp_location
-from listings.models import Customer, Property, PropertyRequest
+from listings.matcher import MIN_VISIBLE_SCORE, _chunks
+from listings.models import Customer, Property, PropertyMatch, PropertyRequest
 from listings.source_keys import DEALAPP, get_key
 from listings.wasalt import USER_AGENT as WASALT_USER_AGENT
 
@@ -43,13 +46,17 @@ MIN_BATCH_FOR_SHARE_CHECK = 10
 class Command(BaseCommand):
     help = "يفحص الإعلانات المسحوبة ويخفي اللي انتهى منها عند المصدر"
 
-    # DealApp limits ad views per minute and the ads sync shares that limit.
+    # DealApp limits ad views per minute and the ads sync shares that limit. `minutes` is the
+    # longest a source is asked in one run: the whole run has to end inside the hour, or the
+    # next hour's run finds it still going and the check happens half as often.
     SOURCES = {
-        "aqar": {"model": Property, "regex": r"^[0-9]+$", "batch": 300, "delay": 2.0},
-        "wasalt": {"model": Property, "regex": r"^wasalt-[0-9]+$", "batch": 40, "delay": 5.0},
-        "dealapp": {"model": Property, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
-        "dealapp_requests": {"model": PropertyRequest, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0},
+        "aqar": {"model": Property, "regex": r"^[0-9]+$", "batch": 900, "delay": 2.0, "minutes": 42},
+        "wasalt": {"model": Property, "regex": r"^wasalt-[0-9]+$", "batch": 40, "delay": 5.0, "minutes": 6},
+        "dealapp": {"model": Property, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0, "minutes": 24},
+        "dealapp_requests": {"model": PropertyRequest, "regex": r"^[0-9a-f]{24}$", "batch": 60, "delay": 20.0, "minutes": 24},
     }
+    # This much of a batch goes to listings that could be sent to a customer today (see _batch).
+    SENDABLE_SHARE = 2 / 3
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,55 +65,106 @@ class Command(BaseCommand):
         self.found_details = {}
 
     def handle(self, *args, **options):
+        """Aqar and Wasalt in one thread, DealApp in another: they are different sites, each
+        with its own pace, and one after the other they took more than the hour between runs."""
+        problems = []
+        chains = [threading.Thread(target=self._run, args=(chain, problems)) for chain in (self._aqar_and_wasalt, self._dealapp)]
+        for chain in chains:
+            chain.start()
+        for chain in chains:
+            chain.join()
+        if problems:
+            raise CommandError(" | ".join(problems))
+
+    def _run(self, chain, problems):
+        try:
+            chain(problems)
+        except Exception as error:  # A thread's error would otherwise be lost with the thread.
+            problems.append(f"{type(error).__name__}: {error}"[:200])
+        finally:
+            connection.close()
+
+    def _check(self, source, check, problems):
+        """One source's batch. What goes wrong with it is reported when the run ends, so it
+        doesn't keep the sources after it from being checked."""
+        try:
+            self._check_source(source, check)
+        except CommandError as error:
+            problems.append(str(error))
+
+    def _aqar_and_wasalt(self, problems):
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            self._check_source("aqar", lambda ext_id: self._check_aqar(client, ext_id))
-            self._check_source("wasalt", lambda ext_id: self._check_wasalt(client, ext_id))
+            self._check("aqar", lambda ext_id: self._check_aqar(client, ext_id), problems)
+            self._check("wasalt", lambda ext_id: self._check_wasalt(client, ext_id), problems)
+
+    def _dealapp(self, problems):
         token = get_key(DEALAPP)
         if not token:
             self.stdout.write(self.style.WARNING("مفتاح ديل أب غير محفوظ، تم تخطي ديل أب."))
             return
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            self._check_source("dealapp", lambda ext_id: self._check_dealapp(client, token, ext_id))
-            self._check_source("dealapp_requests", lambda ext_id: self._check_dealapp_request(client, token, ext_id))
+            self._check("dealapp", lambda ext_id: self._check_dealapp(client, token, ext_id), problems)
+            self._check(
+                "dealapp_requests", lambda ext_id: self._check_dealapp_request(client, token, ext_id), problems,
+            )
 
     def _batch(self, source):
+        """The rows to ask about now, the longest unchecked first. Most of a batch of listings
+        goes to the ones matched to an open request whose customer has a number: those are
+        what an employee sends, and an ended one must not be among them."""
         config = self.SOURCES[source]
+        model = config.get("model", Property)
         due = timezone.now() - RECHECK_AFTER
-        rows = config.get("model", Property).objects.filter(external_id__regex=config["regex"], is_active=True)
-        if config.get("model", Property) is Property:
+        rows = model.objects.filter(external_id__regex=config["regex"], is_active=True)
+        if model is Property:
             # Owners' and brokers' listings aren't public ads: sync_dealapp_marketing ends them.
             rows = rows.filter(is_agency_property=False, listing_kind=Property.AD)
-        return list(
-            rows.exclude(source_checked_at__gte=due)
-            .order_by(F("source_checked_at").asc(nulls_first=True))
-            .values_list("id", "external_id")[:config["batch"]]
-        )
+        rows = rows.exclude(source_checked_at__gte=due).order_by(F("source_checked_at").asc(nulls_first=True))
+        size = config["batch"]
+        if model is not Property:
+            return list(rows.values_list("id", "external_id")[:size])
+        sendable = Exists(PropertyMatch.objects.filter(
+            property=OuterRef("pk"), match_score__gte=MIN_VISIBLE_SCORE, request__is_active=True,
+            request__customer__phone__isnull=False,
+        ))
+        first = list(rows.filter(sendable).values_list("id", "external_id")[:round(size * self.SENDABLE_SHARE)])
+        rest = rows.exclude(id__in=[pk for pk, _ in first]).values_list("id", "external_id")[:size - len(first)]
+        # The rest of the batch is the longest unchecked of all, so no listing waits for ever.
+        return first + list(rest)
 
     def _check_source(self, source, check):
         results = {}
-        self.found_details = {}
         checked = {}
+        config = self.SOURCES[source]
+        stop_at = time.monotonic() + config["minutes"] * 60 if config.get("minutes") else None
         for pk, external_id in self._batch(source):
+            if stop_at and time.monotonic() > stop_at:
+                break  # The rest keep their place for the next run.
             checked[pk] = external_id
             result = check(external_id)
             if result == STOP:
                 self.stdout.write(self.style.WARNING(f"⏸️ {source}: حد الطلبات، الباقي في الدورة التالية."))
                 break
             results[pk] = result
-            time.sleep(self.SOURCES[source]["delay"])
+            time.sleep(config["delay"])
 
         ended = [pk for pk, result in results.items() if result == ENDED]
         answered = [pk for pk, result in results.items() if result != UNKNOWN]
         if len(answered) >= MIN_BATCH_FOR_SHARE_CHECK and len(ended) / len(answered) > MAX_ENDED_SHARE:
+            for external_id in checked.values():
+                self.found_details.pop(external_id, None)
             raise CommandError(f"{source}: {len(ended)} من {len(answered)} إعلان بدا منتهيًا، تم التجاهل لأن النسبة غير طبيعية")
 
         now = timezone.now()
-        model = self.SOURCES[source].get("model", Property)
-        model.objects.filter(id__in=answered).update(source_checked_at=now)
+        model = config.get("model", Property)
+        for chunk in _chunks(answered):
+            model.objects.filter(id__in=chunk).update(source_checked_at=now)
         # update() skips signals, so queue the rows for matching here.
-        model.objects.filter(id__in=ended).update(is_active=False, source_ended_at=now, matched_at=None)
+        for chunk in _chunks(ended):
+            model.objects.filter(id__in=chunk).update(is_active=False, source_ended_at=now, matched_at=None)
         for pk, external_id in checked.items():
-            details = dict(self.found_details.get(external_id) or {})
+            # Taken out as they are used: the two threads share this, each with its own ids.
+            details = dict(self.found_details.pop(external_id, None) or {})
             # Only into an empty field: a link an employee put in stays.
             location = details.pop("location_url", None)
             if details:

@@ -159,13 +159,13 @@ def _listing_tables():
     {"sale" | "rent": {(city, district key): {"city", "district", "figures": {unit type:
     {"average", "listings", "enough"}}}}}. For sale `average` is SAR per square metre, for
     rent SAR for a year; both are across the listings still up and not hidden, the far ones
-    left out, and `enough` is False under MIN_LISTINGS listings. One property advertised on
-    two sources counts twice. A district the listings spell in several ways is one row (see
-    district_key), under the spelling most of them use."""
+    left out, and `enough` is False under MIN_LISTINGS listings. One advert posted on two
+    sources counts once (see duplicates.py). A district the listings spell in several ways is
+    one row (see district_key), under the spelling most of them use."""
     if _asking_cache["table"] is not None and time.monotonic() - _asking_cache["at"] < CACHE_SECONDS:
         return _asking_cache["table"]
     rows = (
-        Property.objects.filter(is_active=True, hidden_by_staff=False, price_value__gt=0)
+        Property.objects.filter(is_active=True, hidden_by_staff=False, price_value__gt=0, duplicate_of__isnull=True)
         .exclude(district="").exclude(district__isnull=True)
         .values_list("city", "district", "purpose", "property_type", "price_value", "area", "rent_period")
     )

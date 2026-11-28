@@ -170,6 +170,11 @@ class Property(models.Model):
     hidden_by_staff   = models.BooleanField(default=False, db_index=True)
     # Fields an employee corrected by hand, which sync must leave alone from then on.
     staff_edited_fields = models.JSONField(default=list, blank=True, editable=False)
+    # The same advert on another source, when this listing repeats it (listings/duplicates.py):
+    # a repeat is left out of what visitors see, of the matches and of the asking averages.
+    duplicate_of = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='duplicates', editable=False,
+    )
 
     # Kept in step automatically, so lists can filter and sort without parsing or counting.
     price_value = models.BigIntegerField(null=True, blank=True, db_index=True, editable=False)

@@ -55,6 +55,10 @@ LONG_TASKS = ("check_listings", "marketing")
 # Before anything else writes, so the day's copy is of the data as the last cycle left it.
 FIRST_IN_QUEUE = "backup_data"
 _queue_thread = None
+# What an hour's cycle owes and couldn't start because the last cycle's run of it was still
+# going: it starts as soon as that run ends, not an hour later.
+QUEUE = "queue"
+_waiting = set()
 
 
 def _run_queue(tasks):
@@ -64,21 +68,40 @@ def _run_queue(tasks):
     from .sync_runner import claim_task, run_claimed_task
 
     for task in tasks:
-        if claim_task(task):
-            run_claimed_task(task)
+        try:
+            if claim_task(task):
+                run_claimed_task(task)
+        except Exception:
+            # One task that can't even be claimed must not take the rest of the queue with it.
+            logger.exception("Sync queue could not run %s", task)
+            close_old_connections()
 
 
 def start_sync_cycle():
-    """Start every task that isn't already running: the long ones each in their own thread,
+    """A new hour: every task is owed a run. Each starts now if it can, or as soon as the run
+    it still has going ends (see start_waiting_tasks)."""
+    _waiting.update(LONG_TASKS)
+    _waiting.add(QUEUE)
+    start_waiting_tasks()
+
+
+def start_waiting_tasks():
+    """Start what the cycle owes and isn't running: the long tasks each in their own thread,
     the short ones in one queue."""
     from .sync_runner import ALL_COMMANDS, claim_task, run_claimed_task
 
     global _queue_thread
     for task in LONG_TASKS:
-        if task in ALL_COMMANDS and claim_task(task):
+        if task not in _waiting:
+            continue
+        if task not in ALL_COMMANDS:
+            _waiting.discard(task)
+        elif claim_task(task):
+            _waiting.discard(task)
             threading.Thread(target=run_claimed_task, args=(task,), daemon=True).start()
-    if _queue_thread and _queue_thread.is_alive():
+    if QUEUE not in _waiting or (_queue_thread and _queue_thread.is_alive()):
         return  # The last cycle's queue is still going; its tasks keep their turn.
+    _waiting.discard(QUEUE)
     short = sorted((task for task in ALL_COMMANDS if task not in LONG_TASKS), key=lambda task: task != FIRST_IN_QUEUE)
     _queue_thread = threading.Thread(target=_run_queue, args=(short,), name="sync-queue", daemon=True)
     _queue_thread.start()
@@ -109,6 +132,8 @@ def run_forever():
                 start_sync_cycle()
                 # Only after it worked, so a locked database retries next pass, not next hour.
                 next_sync = time.monotonic() + SYNC_INTERVAL_SECONDS
+            elif _waiting:
+                start_waiting_tasks()
             run_matching_pass()
             if time.monotonic() >= next_digest:
                 send_match_digest()

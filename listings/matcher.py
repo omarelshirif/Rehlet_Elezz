@@ -77,6 +77,14 @@ MONTHLY_RENT_CEILING = 10000
 # budget than OVER_BUDGET_LIMIT is always below it, and a request that names nothing to
 # compare keeps every listing at or above it.
 MIN_VISIBLE_SCORE = 60
+# The most a match can score when nothing the customer asked for could be compared: the
+# request names no budget, area or rooms, or the listing gives none of what it names. Such a
+# match is shown, newest first, but under the ones that were measured and fit: scored 100,
+# every new listing in the district topped the list for the requests that say least.
+UNCOMPARED_CEILING = 75
+# The most a listing with no price can score for a customer who named a budget: the rest
+# may fit, but the part the customer weighs most is unknown.
+UNPRICED_CEILING = 85
 
 
 # How a land listing's type starts, however the source spells it ("أرض سكنية", "اراضي").
@@ -115,6 +123,8 @@ def visible_match_q(prefix=""):
                 f"{prefix}match_score__gte": MIN_VISIBLE_SCORE,
                 f"{prefix}property__is_active": True,
                 f"{prefix}request__is_active": True,
+                # The same advert from another source is already in the list once.
+                f"{prefix}property__duplicate_of__isnull": True,
             },
         )
         | Q(**{f"{prefix}is_handled": True})
@@ -324,14 +334,17 @@ def score_match(request_row, property_row, now=None):
     known = {part: fit for part, fit in match_fits(request_row, property_row).items() if fit is not None}
     recency = _recency_fit(property_row, now or timezone.now())
     if not known:
-        # The request says nothing to compare: newness orders the listings, and hides none.
-        score = MIN_VISIBLE_SCORE + (100 - MIN_VISIBLE_SCORE) * recency
+        # Nothing to compare: newness orders the listings, and hides none.
+        score = MIN_VISIBLE_SCORE + (UNCOMPARED_CEILING - MIN_VISIBLE_SCORE) * recency
     else:
         wishes = 100 * sum(WEIGHTS[part] * fit for part, fit in known.items()) / sum(WEIGHTS[part] for part in known)
         score = (1 - RECENCY_SHARE) * wishes + RECENCY_SHARE * 100 * recency
         # An old listing that fits what the customer asked for drops down the list, not off it.
         if wishes >= MIN_VISIBLE_SCORE:
             score = max(score, MIN_VISIBLE_SCORE)
+        if "price" not in known and (request_row["min_price"] or request_row["max_price"]):
+            if _listed_price(property_row) is None:
+                score = min(score, UNPRICED_CEILING)
     price_gap, _ = _gaps(request_row, property_row)
     if price_gap is not None and price_gap > OVER_BUDGET_LIMIT:
         score = min(score, MIN_VISIBLE_SCORE - 1)

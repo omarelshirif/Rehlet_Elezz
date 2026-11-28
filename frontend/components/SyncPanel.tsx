@@ -14,6 +14,9 @@ type PerTask<T> = Record<ManualTask, T>;
 const NOTHING_RUNNING: PerTask<boolean> = {
   ads: false, requests: false, aqar: false, marketing: false, haraj: false, wasalt: false, propertyfinder: false,
 };
+// Takes most of an hour, nearly all of it waiting on its source: the hourly cycle gives it a
+// thread of its own too (LONG_TASKS in listings/background.py).
+const RUNS_BESIDE_THE_QUEUE: readonly ManualTask[] = ["marketing"];
 const NO_LOGS: PerTask<string> = {
   ads: "", requests: "", aqar: "", marketing: "", haraj: "", wasalt: "", propertyfinder: "",
 };
@@ -32,8 +35,11 @@ export default function SyncPanel() {
   const [running, setRunning] = useState(NOTHING_RUNNING);
   const [logs, setLogs] = useState(NO_LOGS);
   const [openLogs, setOpenLogs] = useState(NOTHING_RUNNING);
+  // Waiting for their turn after "اسحب الكل".
+  const [queued, setQueued] = useState(NOTHING_RUNNING);
   // Synchronous guard: state updates aren't visible until the next render.
   const activeTasks = useRef(new Set<ManualTask>());
+  const queueRunning = useRef(false);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -65,6 +71,7 @@ export default function SyncPanel() {
   const runTask = async (task: ManualTask) => {
     if (activeTasks.current.has(task)) return;
     activeTasks.current.add(task);
+    setQueued((prev) => ({ ...prev, [task]: false }));
     setRunning((prev) => ({ ...prev, [task]: true }));
     setLogs((prev) => ({ ...prev, [task]: ">> بدء السحب\n" }));
     setOpenLogs((prev) => ({ ...prev, [task]: true }));
@@ -95,11 +102,24 @@ export default function SyncPanel() {
     }
   };
 
-  const runAll = () => {
-    MANUAL_TASKS.filter((task) => !isBusy(task)).forEach((task) => void runTask(task));
+  // The way the hourly cycle runs them: the long one beside the rest, the rest one after
+  // another. Started together they wait on each other's writes and lose items to a locked database.
+  const runAll = async () => {
+    if (queueRunning.current) return;
+    queueRunning.current = true;
+    const waiting = MANUAL_TASKS.filter((task) => !isBusy(task));
+    const inTurn = waiting.filter((task) => !RUNS_BESIDE_THE_QUEUE.includes(task));
+    setQueued((prev) => ({ ...prev, ...Object.fromEntries(inTurn.map((task) => [task, true])) }));
+    try {
+      waiting.filter((task) => RUNS_BESIDE_THE_QUEUE.includes(task)).forEach((task) => void runTask(task));
+      for (const task of inTurn) await runTask(task);
+    } finally {
+      queueRunning.current = false;
+      setQueued(NOTHING_RUNNING);
+    }
   };
 
-  const allBusy = MANUAL_TASKS.every(isBusy);
+  const allBusy = MANUAL_TASKS.every((task) => isBusy(task) || queued[task]);
 
   return (
     <div className="mt-10">
@@ -125,7 +145,7 @@ export default function SyncPanel() {
         </div>
         <button
           type="button"
-          onClick={runAll}
+          onClick={() => void runAll()}
           disabled={allBusy || !status}
           className="btn btn-accent text-sm hover:opacity-90 disabled:cursor-not-allowed"
         >
@@ -167,6 +187,7 @@ export default function SyncPanel() {
                   task={row}
                   now={now}
                   runningHere={running[task]}
+                  queuedHere={queued[task]}
                   log={logs[task]}
                   logOpen={openLogs[task]}
                   onRun={() => void runTask(task)}

@@ -11,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from listings.districts import clean_district
 from listings.maps import aqar_location
 from listings.models import Property, PropertyImage, SyncProgress
 from listings.sync_city import AQAR, progress_for, same_city, selected_cities
@@ -209,14 +210,16 @@ class Command(BaseCommand):
         return cat["ar"] + (f" في {city}" if city else "")
 
     def extract_district_from_uri(self, uri: str) -> str:
-        found = re.search(r"(?:^|[-/])حي-(.+)", uri or "")
+        # The last "حي": an address can open with one too ("حي-شارع-…-حي-العارض-…").
+        # A "ضاحية" is named whole, the way listings and requests write it.
+        found = re.search(r"^(?:.*[-/])?حي-(.+)$", uri or "") or re.search(r"(?:^|[-/])(ضاحية-.+)$", uri or "")
         if not found:
             return ""
         district = found.group(1)
         # The city follows the district, with its own words joined by dashes too.
         for separator in ("-مدينة-", "-منطقة-", f"-{self.city.name.replace(' ', '-')}"):
             district = district.split(separator)[0]
-        return district.replace("-", " ").strip()
+        return clean_district(district.replace("-", " "))
 
     def extract_district_from_content(self, content: str) -> str:
         if not content or "," not in content:
@@ -226,7 +229,9 @@ class Command(BaseCommand):
             if part.startswith("حي "):
                 part = part[3:].strip()
             part = part.split(",")[0].strip()
-            return part
+            # What follows the first comma is the district only in a short address line;
+            # in a written advert it is a piece of the advert.
+            return clean_district(part)
         except Exception:
             return ""
 

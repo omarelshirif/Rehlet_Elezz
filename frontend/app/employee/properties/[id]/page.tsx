@@ -106,6 +106,23 @@ export default async function EmployeePropertyDetailPage({
                 انتهى هذا الإعلان عند المصدر، ولم يعد ظاهرًا لزوار الموقع.
               </p>
             )}
+            {(property.same_advert?.length ?? 0) > 0 && (
+              <p className="bg-slate-100 text-slate-700 text-sm font-medium rounded-lg px-3 py-2 mt-2">
+                {property.duplicate_of
+                  ? "نفس الإعلان مسحوب من مصدر آخر برقم الترخيص نفسه، وهذه النسخة مخفية عن الزوار والتوافقات حتى لا يتكرر العقار. النسخ الأخرى: "
+                  : "نفس الإعلان مسحوب من مصادر أخرى برقم الترخيص نفسه، ويظهر مرة واحدة من هذه النسخة. النسخ الأخرى: "}
+                {property.same_advert?.map((copy, index) => (
+                  <span key={copy.id}>
+                    {index > 0 && "، "}
+                    <Link href={`/employee/properties/${copy.id}`} className="text-navy underline">
+                      {copy.source}
+                      {copy.is_shown && " (المعروضة)"}
+                      {!copy.is_active && " (منتهٍ)"}
+                    </Link>
+                  </span>
+                ))}
+              </p>
+            )}
             <p className="page-title mt-4">
               <PropertyPrice price={property.price_display} period={property.price_period} />
             </p>

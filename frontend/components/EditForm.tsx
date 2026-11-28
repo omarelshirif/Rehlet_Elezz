@@ -64,14 +64,22 @@ export default function EditForm({
     e.preventDefault();
     setBusy(true);
     setError("");
+    // Only what was changed is sent: on a synced record every field that is sent stops
+    // following its source, so an untouched one must not go along.
     // Numbers and choices the API stores as empty must be sent as null, not "".
     const body = Object.fromEntries(
-      fields.map(({ name, type, blankAsText }) => {
-        const value = values[name];
-        const isNullable = type === "number" || (type === "select" && !blankAsText);
-        return [name, value === "" && isNullable ? null : value];
-      })
+      fields
+        .filter(({ name }) => values[name] !== initial[name])
+        .map(({ name, type, blankAsText }) => {
+          const value = values[name];
+          const isNullable = type === "number" || (type === "select" && !blankAsText);
+          return [name, value === "" && isNullable ? null : value];
+        })
     );
+    if (Object.keys(body).length === 0) {
+      router.push(afterSave);
+      return;
+    }
     try {
       const res = await fetch(endpoint, {
         method: "PATCH",

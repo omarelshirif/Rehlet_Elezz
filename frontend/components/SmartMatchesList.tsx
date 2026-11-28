@@ -14,8 +14,9 @@ import CustomerLink from "@/components/CustomerLink";
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
-const SORTS = ["score", "count", "date", "customer", "type", "category", "district"] as const;
-const DEFAULT_SORT = "-score";
+// "reach" is the list's own order: customers who have a number first, best match first among them.
+const SORTS = ["reach", "score", "count", "date", "customer", "type", "category", "district"] as const;
+const DEFAULT_SORT = "-reach";
 const PAGE_SIZES = [25, 50, 100] as const;
 
 async function getMatches(query: URLSearchParams): Promise<EmployeeMatchesResponse | null> {
@@ -67,6 +68,11 @@ export default async function SmartMatchesList({ kind, title, basePath, searchPa
           {NUMBER.format(data.total_matches_found)} توافق مكتشف عبر {NUMBER.format(data.count)} طلب
           {filtered && " مطابق للبحث"}
         </p>
+        {sort === DEFAULT_SORT && (
+          <p className="mt-1 text-sm text-slate-500 font-normal">
+            الترتيب: من له رقم جوال أولًا، ثم الأعلى تطابقًا. اضغط عنوان أي عمود لترتيب آخر.
+          </p>
+        )}
       </div>
 
 

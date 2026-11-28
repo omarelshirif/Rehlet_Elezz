@@ -157,7 +157,7 @@ MIN_LISTINGS_PER_DISTRICT = 3
 def request_form_options():
     """What the request forms offer to choose from: the types, cities and districts our own
     listings have, since those are what a request gets matched against."""
-    from listings.models import SyncCity
+    from listings.models import DistrictQuarterPrice, SyncCity
     from listings.sync_city import REGIONS
 
     def build():
@@ -166,6 +166,11 @@ def request_form_options():
         districts = {}
         for city, text in active.exclude(city='').values_list('city', 'district'):
             districts.setdefault(city, Counter()).update(set(districts_in(text)))
+        # A request is often for a district nothing is listed in yet: every district the
+        # Authority's indicators name is offered too, whatever is listed there today.
+        official = DistrictQuarterPrice.objects.order_by().values_list('city', 'district').distinct()
+        for city, name in official:
+            districts.setdefault(city, Counter())[name] += MIN_LISTINGS_PER_DISTRICT
 
         def one_spelling_each(names):
             # "أحد" and "احد" are one district to the matcher, so the menu lists it once,

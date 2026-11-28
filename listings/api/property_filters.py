@@ -1,9 +1,14 @@
 """Filters for lists of listings, the same way the smart matches list filters requests: several
 can be on at once, and any one of the values chosen within a filter is enough."""
+from collections import Counter
+
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Count
 from django.db.models.functions import Coalesce, TruncDate
+
+from listings.districts import every_spelling_of
+from listings.matcher import district_key
 
 from .match_filters import _choices, _counted, _day, _number
 
@@ -18,6 +23,9 @@ def filter_property_list(queryset, params):
     """Returns the listings narrowed by whatever filters the address carries."""
     for field, _ in CHOICE_FILTERS:
         if chosen := _choices(params, field):
+            if field == 'district':
+                # The menu lists a district once; its listings may spell it two ways.
+                chosen = every_spelling_of(chosen)
             queryset = queryset.filter(**{f'{field}__in': chosen})
 
     # A listing with no price has no price_value, so a range leaves it out.
@@ -38,16 +46,28 @@ def filter_property_list(queryset, params):
 
 
 def property_filter_options(queryset, cache_key):
-    """What each filter can be set to, with how many listings in the list have it."""
+    """What each filter can be set to, with how many listings in the list have it. A district
+    is listed once, under the spelling most of its listings use."""
     def build():
-        def grouped(field, by_name=False):
-            rows = [
+        def counted(field):
+            return [
                 row for row in queryset.order_by().values_list(field).annotate(n=Count('id'))
                 if row[0] and str(row[0]).strip()
             ]
-            return _counted(sorted(rows, key=(lambda row: row[0]) if by_name else (lambda row: -row[1])))
 
-        return {name: grouped(field, by_name=field == 'district') for field, name in CHOICE_FILTERS}
+        def grouped(field):
+            return _counted(sorted(counted(field), key=lambda row: -row[1]))
+
+        def districts():
+            spellings = {}
+            for name, listings in counted('district'):
+                spellings.setdefault(district_key(name), Counter())[name] = listings
+            rows = [
+                (names.most_common(1)[0][0], sum(names.values())) for key, names in spellings.items() if key
+            ]
+            return _counted(sorted(rows, key=lambda row: row[0]))
+
+        return {name: districts() if field == 'district' else grouped(field) for field, name in CHOICE_FILTERS}
 
     if not settings.COUNT_CACHE_SECONDS or cache_key is None:
         return build()

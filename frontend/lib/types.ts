@@ -152,6 +152,21 @@ export interface PropertyDetail extends PropertyListItem {
   manager: number | null;
   manager_name: string | null;
   staff_edited_fields: string[];
+  /** Where the listing was pulled from, in the staff's word for it; only on the employee's own detail endpoint. */
+  source?: string;
+  /** The listing this one repeats: the same advert from another source, which is the one shown. */
+  duplicate_of?: number | null;
+  /** The same advert as pulled from other sources. */
+  same_advert?: SameAdvert[];
+}
+
+export interface SameAdvert {
+  id: number;
+  source: string;
+  link: string | null;
+  is_active: boolean;
+  /** The copy visitors and the match lists show. */
+  is_shown: boolean;
 }
 
 export interface Customer {

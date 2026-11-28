@@ -60,3 +60,20 @@ def normalize_phone(raw):
 
     phone = f"+{digits}"
     return phone if VALID_PHONE.fullmatch(phone) else None
+
+
+def phone_search_text(query):
+    """What to look for in stored numbers when a search is a number typed the way it is said:
+    "0501234567", "٠٥٠ ١٢٣ ٤٥٦٧" and "+966 50 123 4567" are all stored as "+966501234567", so
+    the search is for the digits after the country code or the leading zero. None when the
+    search isn't a number."""
+    text = "".join(str(int(c)) if c.isdecimal() else c for c in str(query or "")).strip()
+    if not text or re.search(r"[^\d\s\-()+]", text):
+        return None
+    digits = re.sub(r"\D", "", text)
+    for prefix in ("00" + SAUDI_COUNTRY_CODE, SAUDI_COUNTRY_CODE, "0"):
+        if digits.startswith(prefix):
+            digits = digits[len(prefix):]
+            break
+    # A couple of digits would find every number there is.
+    return digits if len(digits) >= 3 else None

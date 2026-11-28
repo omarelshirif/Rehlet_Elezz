@@ -10,6 +10,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from listings.customers import PLACEHOLDER_NAMES, customer_for_phone
+from listings.duplicates import source_name
 from listings.market_prices import district_market_for, market_for
 from listings.matcher import describe_match, rent_period_of
 from listings.phones import normalize_phone
@@ -27,8 +28,15 @@ from listings.models import (
 from listings.videos import MAX_VIDEOS_PER_PROPERTY, video_problem
 
 # 9+ digits, allowing spaces or hyphens between them. Prices don't trigger this
-# because they're shorter and written with commas.
-PHONE_LIKE = re.compile(r"\+?\d(?:[\s\-]*\d){8,}")
+# because they're shorter and written with commas. The digits after a decimal point are
+# left alone: they are a map position ("24.505848966966"), never a number to call.
+PHONE_LIKE = re.compile(r"(?<!\d)(?<!\d\.)\+?\d(?:[\s\-]*\d){8,}")
+# A link to a place on a map is kept whole: hiding part of it leaves a link that opens nothing.
+MAP_LINK = re.compile(
+    r"https?://(?:www\.)?(?:maps\.app\.goo\.gl|goo\.gl/maps|maps\.google\.[a-z.]+|google\.[a-z.]+/maps|maps\.apple\.com)\S*",
+    re.IGNORECASE,
+)
+_PHONE_OR_MAP_LINK = re.compile(f"({MAP_LINK.pattern})|{PHONE_LIKE.pattern}", re.IGNORECASE)
 HIDDEN_PHONE = "[رقم مخفي]"
 
 MAX_IMAGES_PER_PROPERTY = 20
@@ -191,7 +199,9 @@ def validated_phone(value):
 
 def hide_phone_numbers(text):
     """Listing text often has the advertiser's number in it, in any digit script."""
-    return PHONE_LIKE.sub(HIDDEN_PHONE, text) if text else text
+    if not text:
+        return text
+    return _PHONE_OR_MAP_LINK.sub(lambda found: found.group(1) or HIDDEN_PHONE, text)
 
 
 class EmployeePropertyDetailSerializer(PropertyDetailSerializer):
@@ -201,9 +211,33 @@ class EmployeePropertyDetailSerializer(PropertyDetailSerializer):
     market = serializers.SerializerMethodField()
     district_market = serializers.SerializerMethodField()
     editable_images = serializers.SerializerMethodField()
+    source = serializers.SerializerMethodField()
+    same_advert = serializers.SerializerMethodField()
 
     class Meta(PropertyDetailSerializer.Meta):
-        fields = [*PropertyDetailSerializer.Meta.fields, 'market', 'district_market', 'editable_images']
+        fields = [
+            *PropertyDetailSerializer.Meta.fields, 'market', 'district_market', 'editable_images',
+            'source', 'duplicate_of', 'same_advert',
+        ]
+
+    def get_source(self, obj):
+        return source_name(obj.external_id)
+
+    def get_same_advert(self, obj):
+        """The other listings that are this advert on another source: the one this repeats
+        and the ones that repeat it or repeat the same one."""
+        head = obj.duplicate_of_id or obj.pk
+        others = (
+            Property.objects.filter(Q(pk=head) | Q(duplicate_of_id=head)).exclude(pk=obj.pk)
+            .order_by('id').values('id', 'external_id', 'link', 'is_active', 'duplicate_of_id')
+        )
+        return [
+            {
+                'id': row['id'], 'source': source_name(row['external_id']), 'link': row['link'],
+                'is_active': row['is_active'], 'is_shown': row['duplicate_of_id'] is None,
+            }
+            for row in others
+        ]
 
     def get_editable_images(self, obj):
         # Every photo, the hidden adverts too: this is where an employee brings one back.
@@ -527,6 +561,18 @@ def _staff_field():
     )
 
 
+def _changed_fields(instance, validated_data, not_from_source):
+    """The fields an employee really changed. An empty field sent back empty is not a change,
+    whichever way each side writes "empty": marking it would stop the sync from ever filling it."""
+    def same(old, new):
+        return old == new or (old in (None, '') and new in (None, ''))
+
+    return {
+        field for field, value in validated_data.items()
+        if field not in not_from_source and not same(getattr(instance, field), value)
+    }
+
+
 class EmployeePropertyUpdateSerializer(serializers.ModelSerializer):
     manager = _staff_field()
 
@@ -540,10 +586,7 @@ class EmployeePropertyUpdateSerializer(serializers.ModelSerializer):
         return validated_phone(value) if value else value
 
     def update(self, instance, validated_data):
-        changed = {
-            field for field, value in validated_data.items()
-            if getattr(instance, field) != value and field not in self.NOT_FROM_SOURCE
-        }
+        changed = _changed_fields(instance, validated_data, self.NOT_FROM_SOURCE)
         if instance.external_id and changed:
             instance.staff_edited_fields = sorted({*instance.staff_edited_fields, *changed})
         return super().update(instance, validated_data)
@@ -581,10 +624,7 @@ class EmployeeRequestUpdateSerializer(serializers.ModelSerializer):
     NOT_FROM_SOURCE = {'assigned_to', 'staff_notes'}
 
     def update(self, instance, validated_data):
-        changed = {
-            field for field, value in validated_data.items()
-            if getattr(instance, field) != value and field not in self.NOT_FROM_SOURCE
-        }
+        changed = _changed_fields(instance, validated_data, self.NOT_FROM_SOURCE)
         if instance.external_id and changed:
             instance.staff_edited_fields = sorted({*instance.staff_edited_fields, *changed})
         # A title the sync wrote from the type and purpose follows them when they're corrected,

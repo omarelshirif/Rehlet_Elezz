@@ -1,5 +1,6 @@
 """Runs the sync commands for both the employee panel and the background scheduler."""
 import logging
+import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.core.management import call_command
@@ -29,6 +30,8 @@ ALL_COMMANDS = {
     "dealapp_phones": "pull_dealapp_phones",
     # Called every hour, pulls about once a month (see the command).
     "indicator_prices": "sync_indicator_prices",
+    # After every source's sync, so the hour's new adverts are compared with each other too.
+    "duplicates": "mark_duplicates",
     # Last in the queue: the hour's new photos are in by the time it looks for them.
     "clean_images": "clean_images",
 }
@@ -119,6 +122,25 @@ class _LastLineWriter:
         pass
 
 
+STATE_WRITE_TRIES = 5
+STATE_WRITE_WAIT_SECONDS = 3
+
+
+def _write_state(task, **fields):
+    """Record how a run ended. Tried again when the database is busy: a run left marked
+    "running" is refused every cycle until STALE_RUN passes, a day without that source."""
+    for attempt in range(STATE_WRITE_TRIES):
+        try:
+            SyncState.objects.filter(task=task).update(**fields)
+            return
+        except DatabaseError:
+            connection.close()
+            if attempt == STATE_WRITE_TRIES - 1:
+                logger.exception("Could not record how sync task %s ended", task)
+                return
+            time.sleep(STATE_WRITE_WAIT_SECONDS)
+
+
 def run_claimed_task(task, stdout=None, **options):
     """Run a task that claim_task() already claimed, always releasing the claim."""
     writer = _LastLineWriter(stdout)
@@ -127,17 +149,11 @@ def run_claimed_task(task, stdout=None, **options):
     except Exception as exc:
         logger.exception("Sync task %s failed", task)
         writer.write(f"❌ فشلت المهمة: {exc}\n")
-        SyncState.objects.filter(task=task).update(
-            status=SyncState.FAILED,
-            last_finished_at=timezone.now(),
-            last_message=str(exc)[:500],
-        )
+        _write_state(task, status=SyncState.FAILED, last_finished_at=timezone.now(), last_message=str(exc)[:500])
     else:
         now = timezone.now()
-        SyncState.objects.filter(task=task).update(
-            status=SyncState.SUCCESS,
-            last_finished_at=now,
-            last_success_at=now,
+        _write_state(
+            task, status=SyncState.SUCCESS, last_finished_at=now, last_success_at=now,
             last_message=writer.last_line[:500],
         )
     finally:

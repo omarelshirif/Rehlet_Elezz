@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, Q, Sum, Value
+from django.db.models import Case, Count, IntegerField, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, NullIf
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
@@ -36,7 +36,7 @@ from listings.models import (
 )
 from listings.market_prices import district_reference
 from listings.phone_pulls import phone_pull_statuses
-from listings.phones import pulled_today
+from listings.phones import phone_search_text, pulled_today
 from listings.sync_city import MAX_SELECTED_CITIES
 from listings.sync_runner import ALL_COMMANDS, TASK_COMMANDS, claim_task, run_claimed_task
 from listings.whatsapp import MAX_LISTINGS_PER_MESSAGE, message_for, send_link
@@ -77,6 +77,14 @@ from .serializers import (
     staff_display_name,
 )
 from .throttles import LoginUsernameThrottle
+
+
+def _phone_q(field, query):
+    """A search of a phone field that also finds a number typed the way it is said: numbers
+    are stored as +9665…, and "05…" is what a caller's number looks like on a screen."""
+    found = Q(**{f'{field}__icontains': query})
+    digits = phone_search_text(query)
+    return found | Q(**{f'{field}__icontains': digits}) if digits else found
 
 
 def _filter_assigned(queryset, field, request):
@@ -126,8 +134,9 @@ def _visible_match_total():
 # ---------------------------------------------------------------------------
 
 def _public_listings(source):
-    """What the site shows visitors: listings still up, and with photos or a video unless they're land."""
-    queryset = Property.objects.filter(worth_showing_q(), is_active=True)
+    """What the site shows visitors: listings still up, with photos or a video unless they're
+    land, and each advert once however many sources it was pulled from."""
+    queryset = Property.objects.filter(worth_showing_q(), is_active=True, duplicate_of__isnull=True)
     if source == 'agency':
         return queryset.filter(is_agency_property=True)
     if source == 'customers':
@@ -173,16 +182,18 @@ class PropertyFiltersAPIView(APIView):
         data = cache.get(cache_key)
         if data is None:
             listings = _public_listings(source)
+            options = property_filter_options(listings, f'public-property-filter-options:{source}')
             data = {
+                # The same districts the filter offers: each once, however its listings spell it.
+                'district': [row['value'] for row in options['districts']],
                 # order_by() because the model's default ordering would make distinct() see every row as unique.
-                field: sorted(
+                'property_type': sorted(
                     value
-                    for value in listings.exclude(**{f'{field}__isnull': True}).order_by().values_list(field, flat=True).distinct()
+                    for value in listings.exclude(property_type__isnull=True).order_by().values_list('property_type', flat=True).distinct()
                     if value and value.strip()
-                )
-                for field in ('district', 'property_type')
+                ),
+                'filter_options': options,
             }
-            data['filter_options'] = property_filter_options(listings, f'public-property-filter-options:{source}')
             cache.set(cache_key, data, self.CACHE_SECONDS)
         return Response({
             'districts': data['district'], 'property_types': data['property_type'],
@@ -272,9 +283,17 @@ REQUEST_SORTS = {
     'price': Coalesce('max_price', 'min_price'),
     'assigned': Coalesce(NullIf('assigned_to__first_name', Value('')), 'assigned_to__username'),
 }
+# Whether there is a number to send a match to: seven requests in ten come from a source that hides it.
+HAS_PHONE = Case(When(customer__phone__isnull=False, then=Value(1)), default=Value(0), output_field=IntegerField())
+
+
 def match_list_sorts(prefix=''):
     latest, best, count = summary_fields(prefix)
-    return {**REQUEST_COLUMNS, 'score': [best, latest], 'count': count}
+    return {
+        **REQUEST_COLUMNS, 'score': [best, latest], 'count': count,
+        # The list's own order: the customers who can be reached first, best match first among them.
+        'reach': [HAS_PHONE, best, latest],
+    }
 
 
 # Separate match lists for public ads (the default), owners' listings and brokers' listings (?kind=).
@@ -335,7 +354,7 @@ class EmployeeRequestsAPIView(generics.ListCreateAPIView):
         if query:
             queryset = queryset.filter(
                 Q(customer__name__icontains=query)
-                | Q(customer__phone__icontains=query)
+                | _phone_q('customer__phone', query)
                 | Q(district__icontains=query)
                 | Q(property_type__icontains=query)
                 | Q(title__icontains=query)
@@ -445,7 +464,7 @@ class EmployeeCustomersListAPIView(generics.ListAPIView):
             # A customer is also found by a name they came with before.
             by_other_name = CustomerName.objects.filter(name__icontains=query).values('customer_id')
             queryset = queryset.filter(
-                Q(name__icontains=query) | Q(phone__icontains=query) | Q(email__icontains=query)
+                Q(name__icontains=query) | _phone_q('phone', query) | Q(email__icontains=query)
                 | Q(pk__in=by_other_name)
             )
         return filter_customer_list(queryset, self.request.query_params)
@@ -511,7 +530,7 @@ class EmployeeInquiriesAPIView(generics.ListAPIView):
         if query:
             queryset = queryset.filter(
                 Q(customer__name__icontains=query)
-                | Q(customer__phone__icontains=query)
+                | _phone_q('customer__phone', query)
                 | Q(property__title__icontains=query)
                 | Q(message__icontains=query)
             )
@@ -553,15 +572,19 @@ class EmployeePropertiesAPIView(generics.ListCreateAPIView):
                 | Q(district__icontains=query)
                 | Q(external_id__icontains=query)
                 | Q(advertiser_name__icontains=query)
-                | Q(advertiser_phone__icontains=query)
+                | _phone_q('advertiser_phone', query)
             )
         queryset = _filter_assigned(queryset, 'manager', self.request)
         return filter_property_list(self._tab(queryset), self.request.query_params)
 
     def _tab(self, queryset):
-        """The listings of the page's own tab: its kind, and ours or customers'."""
+        """The listings of the page's own tab: its kind, and ours or customers'. An advert
+        pulled from several sources is listed once; a search still finds each copy, so one
+        can be looked up by its own number at its source."""
         kind = PROPERTY_KINDS.get(self.request.query_params.get('kind', ''), Property.AD)
         queryset = queryset.filter(listing_kind=kind)
+        if not self.request.query_params.get('q'):
+            queryset = queryset.filter(duplicate_of__isnull=True)
         filter_type = self.request.query_params.get('type')
         if filter_type == 'customer':
             queryset = queryset.filter(is_agency_property=False)
@@ -715,7 +738,7 @@ class EmployeeSmartMatchesAPIView(APIView):
         our_ids = our_request_ids() if kind == Property.AD else []
         filtered = filter_match_list(listed, request.query_params, prefix, our_ids)
         requests_with_matches = sort_by(
-            filtered.select_related('customer', 'assigned_to'), request, match_list_sorts(prefix), '-score'
+            filtered.select_related('customer', 'assigned_to'), request, match_list_sorts(prefix), '-reach'
         )
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(requests_with_matches, request, view=self)

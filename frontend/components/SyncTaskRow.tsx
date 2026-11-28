@@ -9,6 +9,8 @@ interface Props {
   now: number;
   /** Started from this page and still streaming its log. */
   runningHere?: boolean;
+  /** Waiting for its turn after "اسحب الكل": the pulls run one after another. */
+  queuedHere?: boolean;
   log?: string;
   logOpen?: boolean;
   /** Left out for the tasks that only the schedule runs. */
@@ -29,9 +31,12 @@ const LOOKS = {
   success: { text: "نجح", dot: "bg-emerald-500", word: "text-emerald-700", edge: "border-s-emerald-500" },
   failed: { text: "فشل", dot: "bg-red-500", word: "text-red-600", edge: "border-s-red-500" },
   idle: { text: "لم يعمل بعد", dot: "bg-slate-300", word: "text-slate-500", edge: "border-s-slate-200" },
+  queued: { text: "في الانتظار", dot: "bg-slate-400", word: "text-slate-600", edge: "border-s-slate-300" },
 } as const;
 
-export default function SyncTaskRow({ task, now, runningHere = false, log = "", logOpen = false, onRun, onToggleLog }: Props) {
+export default function SyncTaskRow({
+  task, now, runningHere = false, queuedHere = false, log = "", logOpen = false, onRun, onToggleLog,
+}: Props) {
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -41,7 +46,8 @@ export default function SyncTaskRow({ task, now, runningHere = false, log = "", 
   }, [log, logOpen]);
 
   const busy = runningHere || task.status === "running";
-  const look = LOOKS[busy ? "running" : task.status];
+  const waiting = queuedHere && !busy;
+  const look = LOOKS[busy ? "running" : waiting ? "queued" : task.status];
   const { label, source } = TASK_LABELS[task.task] ?? { label: task.task };
   const lastSuccess = timeAgo(task.last_success_at, now) || "لم ينجح بعد";
   const failed = !busy && task.status === "failed";
@@ -104,10 +110,10 @@ export default function SyncTaskRow({ task, now, runningHere = false, log = "", 
               <button
                 type="button"
                 onClick={onRun}
-                disabled={busy}
+                disabled={busy || waiting}
                 className="btn btn-primary px-4 py-1.5 text-sm hover:bg-slate-700 disabled:cursor-wait disabled:bg-slate-300"
               >
-                {busy ? "جارِ السحب" : "اسحب"}
+                {busy ? "جارِ السحب" : waiting ? "في الانتظار" : "اسحب"}
               </button>
             ) : (
               <span className="text-xs whitespace-nowrap text-slate-500">تلقائي</span>

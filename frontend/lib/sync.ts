@@ -87,6 +87,7 @@ export const TASK_LABELS: Readonly<Record<string, TaskLabel>> = {
   haraj_phones: { label: "أرقام حراج (الأحدث أولًا)" },
   dealapp_phones: { label: "أرقام ديل أب (الأحدث أولًا)" },
   indicator_prices: { label: "أسعار الأحياء (المؤشرات العقارية)" },
+  duplicates: { label: "إخفاء الإعلانات المكررة بين المصادر" },
   clean_images: { label: "إزالة بيانات المعلنين من الصور" },
 };
 

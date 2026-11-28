@@ -29,7 +29,7 @@ class ScoreTests(SimpleTestCase):
         )
 
     def test_nothing_to_compare_shows_every_listing_newest_first(self):
-        self.assertEqual(matcher.score_match(req(), prop()), 100)
+        self.assertEqual(matcher.score_match(req(), prop()), matcher.UNCOMPARED_CEILING)
         self.assertEqual(matcher.score_match(req(), prop(days_old=400)), matcher.MIN_VISIBLE_SCORE)
 
     def test_within_budget_and_unknown_show_and_far_over_budget_does_not(self):
